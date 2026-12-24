@@ -38,6 +38,30 @@ in the PR that implements it.
 | N9 | `moo-a6` bleed becomes 2 mm per side: 109 x 152 mm, MOO's UK figure. MOO's US page says 4.21 x 5.98 in (107 x 152 mm). Both pages read 2026-12-24; trim is 105 x 148 mm on both. **The owner confirms this in the PR.** | Default, needs confirmation |
 | N10 | Pull requests are opened, not merged. Dependabot's PRs are left alone. | Default |
 
+### Refinements found while writing the issues (2026-12-24)
+
+All are defaults, open to veto in the PR that implements them.
+
+- **N4** means no IR snapshot or visual baseline changes. Text whose current
+  position is itself the defect does move: text after a bold Cormorant or
+  Playfair span (S3), all `moo-a6` art by about 0.06% in scale (S5), and
+  centred, right-aligned or stray-space mixed-style lines (S7). Inside text that
+  ends between 0.5 in and the panel edge moves up into its box (S8).
+- **N4 over "clear of art"**: 17 one-line curated covers already touch a small
+  corner star (9 on `christmas-geometric`, 8 on `christmas-photo-ornament`).
+  They are complete and legible, so they stay where they are (S9).
+- **N5** is measured on the native panel, so every target gets the same lines.
+  9 pt prints at 9.5 pt on `moo-a6` with `fill` and 8.7 pt with `letterbox`.
+  Text a template already sets below 9 pt, and that prints in full, is kept.
+- **N7** also covers combining marks and control characters, which the backends
+  cannot draw correctly even when the font has a glyph. Text is composed to NFC
+  first, and invisible characters are removed.
+- **N9**: MOO's UK page also prints 107 x 152 mm in its product size tile. The US
+  size needs separate horizontal and vertical bleed, so it is not a constant
+  swap.
+- **Default text box**: `None` means 0.5 in inside the panel edge, widened just
+  enough to hold a line at the template's own `y` (S8).
+
 ## Shared contract
 
 ```python
@@ -50,7 +74,7 @@ class TextOverflowError(CardContentError): ...
 def missing_glyphs(self, text: str, font_id: str) -> tuple[str, ...]:
     """Distinct characters of text that font_id cannot draw, in order of appearance."""
 
-# core/models.py, TextElement (inches from the panel bottom; None = 0.5 in inside the panel edge)
+# core/models.py, TextElement (inches from the panel bottom; None = default box, see above)
 box_top: float | None = None
 box_bottom: float | None = None
 ```
@@ -72,8 +96,10 @@ The CLI maps `CardContentError` to `ExitCode.USAGE` (2) for `create` and
 | S8 | Letters fit or are refused (Markdown, letter fields, plain inside message), clear of art and photos | S7 |
 | S9 | Covers fit or are refused; every curated line fits every template of its occasion | S8 |
 
-S2-S6 touch separate files. S6-S9 all edit the text path of `core/compiler.py`,
-so they run in order.
+S2-S6 can be built at the same time. They share a few files (`README.md`,
+`CLAUDE.md`, `cli/commands.py`, `core/compiler.py`) in different places, so
+whichever merges later rebases. S6-S9 all edit the text path of
+`core/compiler.py`, so they run in order.
 
 ## Rules for every slice
 
