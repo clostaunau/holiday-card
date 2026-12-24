@@ -36,7 +36,10 @@ jobs:
   audit:
     # CVE gate (#85, D2): audits the export of uv.lock, the source of truth,
     # with hashes and without pip. Any known vulnerability fails the job.
-    # Suppress only with `--ignore-vuln <ID>  # <one-line justification>`.
+    # Suppress only an advisory with no fix, with a same-line justification
+    # that has a date and a removal condition, as the last line of the command:
+    # `--ignore-vuln <ID>  # <reason> (YYYY-MM-DD). Remove when <condition>.`
+    # latest-deps.yml audits the same lock and carries the same ignores.
     name: Audit (pip-audit on uv.lock)
     runs-on: ubuntu-latest
     steps:
@@ -50,7 +53,8 @@ jobs:
       - name: pip-audit
         run: |
           uv export --frozen --all-extras --no-emit-project --format requirements-txt -o audit-req.txt
-          uvx pip-audit==2.10.1 --disable-pip --require-hashes -r audit-req.txt --strict
+          uvx pip-audit==2.10.1 --disable-pip --require-hashes -r audit-req.txt --strict \
+            --ignore-vuln CVE-2026-137940  # No fix in Pillow 13.0.0 (2026-12-24): INT32 / or % in ImageMath; png_backend.py passes only mode-F grids. Remove when a fixed Pillow is released.
 
   type-check:
     name: Type-check (mypy)

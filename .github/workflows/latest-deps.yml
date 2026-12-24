@@ -5,6 +5,9 @@ name: Latest deps
 # quality gates as CI. Feature PRs install from the lock, so upstream breakage
 # lands here first. A red run is the signal to bump the lock or lift a
 # constraint — it is allowed to fail (spec D4: no continue-on-error).
+# Every gate (ruff, mypy, pytest) runs and reports even when an earlier one
+# fails, and any failed gate fails the job. If the install fails, the gates
+# are skipped.
 
 on:
   schedule:
@@ -39,6 +42,7 @@ jobs:
           echo "VIRTUAL_ENV=$PWD/.latest-venv" >> "$GITHUB_ENV"
           echo "$PWD/.latest-venv/bin" >> "$GITHUB_PATH"
       - name: Install newest deps
+        id: install
         # --no-config: inside the project, `uv pip` otherwise applies
         # [tool.uv] constraint-dependencies (numpy<2.5) and the canary would
         # never see the releases it exists to catch. uv.lock is never read.
@@ -46,10 +50,13 @@ jobs:
       - name: Installed versions
         run: uv pip list
       - name: ruff check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: ruff check src/ tests/ scripts/
       - name: mypy
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: mypy src/
       - name: pytest
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pytest -v
 
   audit:
@@ -67,4 +74,5 @@ jobs:
       - name: pip-audit
         run: |
           uv export --frozen --all-extras --no-emit-project --format requirements-txt -o audit-req.txt
-          uvx pip-audit==2.10.1 --disable-pip --require-hashes -r audit-req.txt --strict
+          uvx pip-audit==2.10.1 --disable-pip --require-hashes -r audit-req.txt --strict \
+            --ignore-vuln CVE-2026-137940  # No fix in Pillow 13.0.0 (2026-12-24): INT32 / or % in ImageMath; png_backend.py passes only mode-F grids. Remove when a fixed Pillow is released.
