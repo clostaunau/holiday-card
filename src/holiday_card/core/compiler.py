@@ -1539,26 +1539,26 @@ def _compile_text(
     *,
     where: str,
 ) -> list[RenderCommand]:
-    """Compile one text element, fitted to its box if it is an inside message.
+    """Compile one text element, fitted to its box or refused.
 
-    Fitted: a letter or Markdown on any panel, and plain text on an inside
-    panel unless it asks for ``truncate`` (#199). ``where`` names the
-    element in the refusal.
+    Only plain text that asks for ``truncate`` is left as laid out (#199,
+    #200). ``where`` names the element in the refusal.
     """
     commands = _lay_out_text(text, panel, measurer)
     letter = text.letter_content is not None and not text.letter_content.is_empty()
-    inside = panel.position in (PanelPosition.INSIDE_LEFT, PanelPosition.INSIDE_RIGHT)
     plain = not letter and text.rich_content is None
-    if plain and not (inside and text.overflow_strategy != OverflowStrategy.TRUNCATE):
+    if plain and text.overflow_strategy == OverflowStrategy.TRUNCATE:
         return commands
     return _fit_text(text, panel, commands, measurer, plain=plain, where=where)
 
 
-# Smallest size a message is shrunk to (N5), and the default margin of its box.
+# Smallest size a letter is shrunk to (N5), and the default margin of a text box.
 _MIN_READABLE_PT = 9
 _BOX_MARGIN_IN = 0.5
-# Kept free beside a text that has no width of its own.
+# Kept free beside cover text, and beside a text that has no width of its own.
 _NO_WIDTH_MARGIN_IN = 0.25
+# How closely the balanced width of cover lines is searched.
+_BALANCE_STEP_PT = 0.5
 
 
 def _fit_text(
@@ -1578,6 +1578,11 @@ def _fit_text(
     ``max_lines``, and moved up (never down) until its last line is in the
     box. Rotated text never moves and only has to stay on the panel.
 
+    Cover text (plain, not on an inside panel) differs in four ways (#200):
+    it shrinks to ``min_font_size`` even below 9 pt, stays put only if it is
+    also inside the panel's sides, wraps before the panel edge whatever its
+    ``width``, and gets balanced lines when it is laid out again.
+
     Raises:
         TextOverflowError: nothing fits at the smallest readable size.
     """
@@ -1591,16 +1596,29 @@ def _fit_text(
         panel_x + inches_to_points(panel.width), panel_y + inches_to_points(panel.height),
     )
     rotated = text.rotation != 0
+    cover = plain and panel.position not in (
+        PanelPosition.INSIDE_LEFT, PanelPosition.INSIDE_RIGHT
+    )
     limit_in = text.width or _room_beside_anchor(text, panel)
+    if cover:
+        limit_in = min(limit_in, _room_beside_anchor(text, panel))
     limit = inches_to_points(limit_in)
     if rotated:
         box = today = panel_box
     else:
         bottom, top = _vertical_box(text, panel, [run for run, _ in inked], measurer)
         share = {"left": 0.0, "center": 0.5, "right": 1.0}[text.alignment.value]
-        left = inches_to_points(panel.x + text.x) - share * limit
+        anchor = inches_to_points(panel.x + text.x)
+        left = anchor - share * limit
         box = (left, bottom, left + limit, top)
-        today = box if text.width else (panel_box[0], bottom, panel_box[2], top)
+        today = (panel_box[0], bottom, panel_box[2], top)
+        if text.width:
+            width = inches_to_points(text.width)
+            left = anchor - share * width
+            right = left + width
+            if cover:
+                left, right = max(left, panel_box[0]), min(right, panel_box[2])
+            today = (left, bottom, right, top)
 
     # Only plain text can lose words: to ``max_lines`` or an ellipsis.
     complete = not plain or (
@@ -1609,22 +1627,46 @@ def _fit_text(
     if complete and _ink_inside(inked, today):
         return commands
 
-    def lay_out(size: int) -> list[RenderCommand]:
+    # Wrapping cannot take a line of only spaces; it prints like an empty one.
+    content = "\n".join(line if line.strip() else "" for line in text.content.split("\n"))
+
+    def lay_out(size: int, width_in: float = limit_in) -> list[RenderCommand]:
         resized = text.model_copy(update={
+            "content": content,
             "font_size": size, "min_font_size": size,
-            "width": max(limit_in, 1e-6),  # 0 would mean "no width": one word per line
+            "width": max(width_in, 1e-6),  # 0 would mean "no width": one word per line
             "overflow_strategy": OverflowStrategy.WRAP, "max_lines": None,
         })
         return _lay_out_text(resized, panel, measurer)
 
-    smallest = min(text.font_size, max(_MIN_READABLE_PT, text.min_font_size))
+    def rise_of(candidate: list[RenderCommand]) -> float:
+        lowest = min(ink[1] for _, ink in _ink_boxes(candidate, measurer))
+        return 0.0 if rotated else max(0.0, box[1] - lowest)
+
+    def balanced(size: int, best: list[RenderCommand]) -> list[RenderCommand]:
+        """``best`` laid out in the narrowest width that gives as many lines."""
+        too_narrow, wide_enough = 0.0, limit
+        while wide_enough - too_narrow > _BALANCE_STEP_PT:
+            middle = (too_narrow + wide_enough) / 2
+            narrower = lay_out(size, middle / 72)
+            if len(narrower) == len(best):
+                best, wide_enough = narrower, middle
+            else:
+                too_narrow = middle
+        return best
+
+    readable = text.min_font_size if cover else max(_MIN_READABLE_PT, text.min_font_size)
+    smallest = min(text.font_size, readable)
     if limit_in > 0:
         for size in range(text.font_size, smallest - 1, -1):
             candidate = lay_out(size)
-            inked = _ink_boxes(candidate, measurer)
-            rise = 0.0 if rotated else max(0.0, box[1] - min(ink[1] for _, ink in inked))
-            if _ink_inside(inked, box, rise):
-                return _raise_text(candidate, rise)
+            rise = rise_of(candidate)
+            if not _ink_inside(_ink_boxes(candidate, measurer), box, rise):
+                continue
+            if cover and not rotated:
+                candidate = balanced(size, candidate)
+                rise = rise_of(candidate)
+            return _raise_text(candidate, rise)
 
     if rotated:
         reason = f"it runs off the panel when rotated {text.rotation:g} degrees"

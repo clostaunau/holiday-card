@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel
 
 from holiday_card.core.compiler import UnknownFontError, _compile_svg_path, compile_card
-from holiday_card.core.errors import UnsupportedFeatureError
+from holiday_card.core.errors import TextOverflowError, UnsupportedFeatureError
 from holiday_card.core.generators import CardGenerator
 from holiday_card.core.models import (
     Circle,
@@ -64,12 +64,13 @@ def check_template(template: Template) -> list[TemplateProblem]:
     lookups; ``[]`` means the template is valid.
     """
     font_problems = list(_check_fonts(template))
-    problems = [
-        *font_problems,
-        *_check_bounds(template),
-        *_check_theme(template),
-    ]
-    problems.extend(_check_compiles(template, fonts_reported=bool(font_problems)))
+    bounds_problems = list(_check_bounds(template))
+    problems = [*font_problems, *bounds_problems, *_check_theme(template)]
+    problems.extend(_check_compiles(
+        template,
+        fonts_reported=bool(font_problems),
+        text_bounds_reported=any(".text_elements[" in p.path for p in bounds_problems),
+    ))
     return problems
 
 
@@ -230,9 +231,14 @@ def _check_theme(template: Template) -> Iterable[TemplateProblem]:
         )
 
 
-def _check_compiles(template: Template, *, fonts_reported: bool) -> Iterable[TemplateProblem]:
+def _check_compiles(
+    template: Template, *, fonts_reported: bool, text_bounds_reported: bool
+) -> Iterable[TemplateProblem]:
     try:
         compile_card(CardGenerator().create_card_from_template(template))
     except (UnsupportedFeatureError, KeyError, ValueError) as e:
-        if not (fonts_reported and isinstance(e, UnknownFontError)):  # said once already
+        said_already = (fonts_reported and isinstance(e, UnknownFontError)) or (
+            text_bounds_reported and isinstance(e, TextOverflowError)
+        )
+        if not said_already:
             yield TemplateProblem("<compile>", str(e))

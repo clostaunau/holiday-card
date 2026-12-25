@@ -1028,12 +1028,6 @@ class TestInitScaffold:
         assert panel_placements(card)[PanelPosition.INSIDE_LEFT].quadrant == "TR"
 
 
-_EDGE_GREETING = """    text_elements:
-      - id: "greeting"
-        content: "Merry Christmas!"
-        x: 2.125  # Center of panel"""
-
-
 class TestPanelFitOption:
     """``create --panel-fit`` and the safe-zone warning (#73, D8 / D4)."""
 
@@ -1057,11 +1051,7 @@ class TestPanelFitOption:
         self, runner: CliRunner, workdir: Path, tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        _custom_templates(
-            tmp_path, monkeypatch, _EDGE_GREETING,
-            # Centre-aligned at x=0.05": half the greeting hangs off the panel.
-            _EDGE_GREETING.replace("x: 2.125  # Center of panel", "x: 0.05"),
-        )
+        _custom_templates(tmp_path, monkeypatch, "y: 2.75", "y: 0.15")
         result = runner.invoke(
             app, ["create", "christmas-classic", "--export-for", "moo-a6", "-o", "out"]
         )
