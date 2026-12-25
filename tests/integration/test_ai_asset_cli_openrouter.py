@@ -459,7 +459,7 @@ class TestKey:
         assert result.exit_code == 4, result.output
         text = _flat(result.output)
         assert "OPENROUTER_API_KEY" in text
-        assert "pip install holiday-card[ai]" not in text
+        assert "holiday-card[ai]" not in text
         assert "Traceback" not in text
         assert transport.calls == []
 

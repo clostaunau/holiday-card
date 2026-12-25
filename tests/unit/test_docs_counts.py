@@ -7,6 +7,7 @@ are not asserted anywhere: README no longer states one.
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -15,8 +16,11 @@ from typer.testing import CliRunner
 
 from holiday_card.cli import commands
 from holiday_card.cli.commands import app
+from holiday_card.core.card_request import CardRequest, build_card
+from holiday_card.core.compiler import compile_card
 from holiday_card.core.data_paths import data_path
 from holiday_card.core.models import OccasionType
+from holiday_card.core.render_ir import DrawText
 from holiday_card.core.templates import discover_templates
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -91,6 +95,82 @@ def test_readme_markdown_mode_mentions_italic() -> None:
 def test_no_nonexistent_reference_image_in_docs() -> None:
     assert "motif.png" not in README
     assert "motif.png" not in COMMANDS_SRC
+
+
+# --- install command (N1: not on PyPI) ---------------------------------------------
+
+INSTALL_DOCS = [
+    "README.md",
+    "CLAUDE.md",
+    "SETUP_AND_RUN.md",
+    "scripts/build_microsite.py",
+    "src/holiday_card/cli/commands.py",
+]
+_INSTALL = re.compile(r"\bpipx? install (?!-e\b)[^\n]*holiday-card[^\n]*")
+
+
+@pytest.mark.parametrize("path", INSTALL_DOCS)
+def test_no_install_command_implies_pypi(path: str) -> None:
+    text = (REPO_ROOT / path).read_text(encoding="utf-8")
+    bare = [m.group(0) for m in _INSTALL.finditer(text) if "git+https://" not in m.group(0)]
+    assert not bare, bare
+
+
+# --- open work and shipped claims (#193) ---------------------------------------------
+
+
+def _section(heading: str) -> str:
+    """The README text under ``heading``, up to the next heading of the same or a higher level."""
+    level = len(heading) - len(heading.lstrip("#"))
+    _, found, rest = README.partition(f"\n{heading}\n")
+    assert found, f"README has no {heading!r}"
+    return re.split(rf"\n#{{1,{level}}} ", rest, maxsplit=1)[0]
+
+
+def test_readme_makes_no_unproven_pod_claim() -> None:
+    text = " ".join(README.split())
+    assert "POD preflight on first upload" not in text
+    assert "MOO's ingester" not in text
+
+
+def test_readme_shipped_entries_are_current() -> None:
+    assert "every template migrated" not in README
+    assert "perceptual-hash" not in README
+
+
+def test_readme_curated_font_count_matches_compiled_templates() -> None:
+    default_font = []
+    templates = discover_templates(data_path("templates"))
+    for template in templates:
+        commands_ = compile_card(build_card(CardRequest(template=template["id"])))
+        fonts = {c.run.font_id for c in commands_ if isinstance(c, DrawText)}
+        if any(f.startswith(("Helvetica", "Times", "Courier")) for f in fonts):
+            default_font.append(template["id"])
+    m = re.search(r"(\d+) of (\d+) templates use them", README)
+    assert m, "README no longer says how many templates use the curated fonts"
+    assert (int(m.group(1)), int(m.group(2))) == (
+        len(templates) - len(default_font),
+        len(templates),
+    )
+    open_work = _section("### Open work")
+    missing = [t for t in default_font if f"`{t}`" not in open_work]
+    assert not missing, f"not named in the README's open work: {missing}"
+
+
+def test_readme_has_one_open_work_list() -> None:
+    assert len(re.findall(r"^### Open work$", README, re.MULTILINE)) == 1
+    for stale in ("⏳", "Father's Day", "Multi-panel spill"):
+        assert stale not in README, stale
+
+
+def test_claude_md_points_to_the_readme_open_work_list() -> None:
+    assert "README.md#open-work" in CLAUDE_MD
+    assert "outstanding strategic item" not in CLAUDE_MD
+
+
+def test_readme_links_the_gallery() -> None:
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["urls"]["Documentation"] in README
 
 
 # --- help text -----------------------------------------------------------------

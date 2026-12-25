@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from holiday_card.core import ai_openai
+from holiday_card.core import ai_openai, ai_providers
 from holiday_card.core.ai_assets import MODEL_SIZE_POLICIES
 from holiday_card.core.ai_openai import OpenAIImageClient
 from holiday_card.core.ai_providers import (
@@ -39,6 +39,13 @@ class _FakeOpenAI:
     def __init__(self, **kwargs: Any) -> None:
         type(self).instances.append(kwargs)
         self.images = SimpleNamespace()
+
+
+def _assert_gives_the_install_command(error: AIDependencyError) -> None:
+    # Read at call time: the package is not on PyPI, so the command is a git one (N1, #193).
+    command = ai_providers.AI_EXTRA_INSTALL
+    assert "holiday-card[ai] @ git+https://" in command
+    assert command in str(error)
 
 
 class TestRegistry:
@@ -115,6 +122,11 @@ class TestMakeImageClient:
         with pytest.raises(AIDependencyError, match="OPENAI_API_KEY"):
             make_image_client(AIProvider.OPENAI)
 
+    def test_missing_key_gives_the_git_install_command(self) -> None:
+        with pytest.raises(AIDependencyError) as info:
+            make_image_client(AIProvider.OPENAI)
+        _assert_gives_the_install_command(info.value)
+
     def test_unknown_model_is_checked_before_the_key(self) -> None:
         with pytest.raises(UnknownModelError, match="dall-e-9"):
             make_image_client(AIProvider.OPENAI, "dall-e-9")
@@ -135,8 +147,9 @@ class TestMakeImageClient:
     def test_missing_extra_is_a_dependency_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
         monkeypatch.setitem(sys.modules, "openai", None)  # `import openai` -> ImportError
-        with pytest.raises(AIDependencyError, match=r"holiday-card\[ai\]"):
+        with pytest.raises(AIDependencyError, match=r"holiday-card\[ai\]") as info:
             make_image_client(AIProvider.OPENAI)
+        _assert_gives_the_install_command(info.value)
 
 
 def test_dependency_error_lives_here_and_is_not_re_exported() -> None:
@@ -230,6 +243,7 @@ class TestOpenRouterFactory:
         assert "OPENROUTER_API_KEY" in str(info.value)
         assert "[ai]" not in str(info.value)
         assert "pip install" not in str(info.value)
+        assert "pipx install" not in str(info.value)
 
     def test_an_openai_key_does_not_cross_providers(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("OPENAI_API_KEY", "sk-test")

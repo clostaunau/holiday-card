@@ -14,7 +14,9 @@ including thumbnail rendering. ~5-10s end to end.
 
 from __future__ import annotations
 
+import html
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -103,6 +105,17 @@ class TestBuildShape:
             assert f'href="templates/{card.id}.html"' in index_html, (
                 f"Gallery should link to templates/{card.id}.html"
             )
+
+    def test_index_install_command_matches_readme(self, built_site) -> None:
+        output, _ = built_site
+        m = re.search(
+            r'<p class="install"><code>(.*?)</code></p>', (output / "index.html").read_text()
+        )
+        assert m, "the gallery index has no install command"
+        command = html.unescape(m.group(1))
+        assert "git+https://" in command  # not on PyPI (N1)
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        assert command in readme.splitlines()
 
 
 class TestTemplatePageContents:
