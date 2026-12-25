@@ -435,6 +435,26 @@ def test_cover_with_a_line_break_moves_up() -> None:
     assert _baselines(runs)[0] > 0.3
 
 
+@pytest.mark.parametrize(
+    ("template", "message"),
+    [
+        ("generic-celebration", "Sending warm wishes\n \nto you all"),
+        ("christmas-winter-sky", "Merry Christmas\nfrom all of us\n "),
+    ],
+    ids=["middle", "end"],
+)
+def test_cover_line_of_only_spaces_is_an_empty_line(template: str, message: str) -> None:
+    runs = _bundled(template, "front", message=message)
+    assert _words(runs) == message.split()
+    assert runs == _bundled(template, "front", message=message.replace("\n ", "\n"))
+
+
+def test_cover_with_a_line_of_only_spaces_is_refused_when_too_long() -> None:
+    text = _text(f"{_paragraph(41)}\n ", width=1.5, overflow_strategy="shrink")
+    with pytest.raises(TextOverflowError, match=r"at 8 pt it is \d+\.\d in tall"):
+        _commands(text, "front")
+
+
 def test_cover_without_width_near_the_edge_does_not_move() -> None:
     [run] = _bundled("generic-celebration", "front", message="Peace and blessings")
     assert run.text == "Peace and blessings"
@@ -480,6 +500,24 @@ def test_cover_anchored_at_the_panel_edge_is_refused() -> None:
     expected = r"at 8 pt a line is \d\.\d in wide and the space is 0\.0 in: '\w+'" + _ADVICE
     with pytest.raises(TextOverflowError, match=expected):
         _commands(text, "front")
+
+
+@pytest.mark.parametrize(
+    ("position", "element"), [("back", "note"), ("front", "subtitle"), ("back", "subtitle")]
+)
+def test_back_text_and_subtitles_are_fitted_as_covers(position: str, element: str) -> None:
+    content = _paragraph(3)
+    runs = _runs(_text(content, id=element, y=0.6, overflow_strategy="shrink"), position)
+    greedy = wrap_text(default_text_measurer(), content, "Helvetica", 14, 3.25 * 72)
+    assert _words(runs) == content.split()
+    assert len(runs) == len(greedy) > 1
+    assert [run.text for run in runs] != greedy  # balanced, as only covers are
+    assert _ink(runs).bottom == pytest.approx(0.5, abs=_TOLERANCE)
+
+    # Covers shrink to min_font_size, below the 9 pt floor of inside text.
+    expected = rf"^text does not fit in t/{position}/{element}: at 8 pt it is "
+    with pytest.raises(TextOverflowError, match=expected):
+        _commands(_text(_paragraph(41), id=element, width=1.5), position)
 
 
 def test_cover_max_lines_does_not_drop_words() -> None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from functools import cache
 
+import pytest
 from test_inside_text_clear_of_art import Box, _contains, _draw, _ink, _obstacles, _overlap
 
 from holiday_card.core.compiler import _compile_text_body
@@ -163,6 +164,28 @@ def test_the_33_refitted_covers_are_clear_of_art_photos_and_text() -> None:
         if len(lines) != 2:
             problems.append(f"{template_id}: {line!r} is set as {lines}")
     assert problems == []
+
+
+@pytest.mark.parametrize(
+    ("template_id", "box_top", "box_bottom"),
+    [
+        ("christmas-artist", 0.95, 0.35),
+        ("mothers-day", 4.6, 2.5),
+        ("mothers-day-photo", 1.55, 1.0),
+    ],
+)
+def test_long_greeting_stays_in_its_box_where_no_curated_cover_is_refitted(
+    template_id: str, box_top: float, box_bottom: float
+) -> None:
+    message = "With all our love today and always, to the most patient and generous person we know"
+    card, panel, text = _cover(template_id, message)
+    runs = _draw(card, panel, text)
+    ink = [_ink(run) for run in runs]
+    assert _damage(panel, text, runs) == []
+    assert len(runs) > 1
+    assert min(box[1] for box in ink) == pytest.approx(box_bottom, abs=0.001)
+    assert max(box[3] for box in ink) <= box_top + 0.001
+    assert list(_touched(card, panel, text)) == []
 
 
 def test_every_other_curated_cover_does_not_move() -> None:
