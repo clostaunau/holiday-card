@@ -228,6 +228,17 @@ class TestCompileSmoke:
             "text does not fit in christmas-classic/inside_right/message: at 9 pt it is "
         )
 
+    def test_cover_that_cannot_fit_is_a_compile_problem(self) -> None:
+        data = _classic_data()
+        _greeting(data).update(content="Merry Christmas to you all. " * 35, width=1.5)
+
+        problems = _check(data)
+
+        assert _paths(problems) == ["<compile>"]
+        assert problems[0].message.startswith(
+            "text does not fit in christmas-classic/front/greeting: at 12 pt it is "
+        )
+
     def test_unknown_font_is_not_reported_twice(self) -> None:
         # compile_card would also refuse the font; one problem is enough.
         data = _classic_data()

@@ -1,4 +1,4 @@
-"""Inside text is fitted to its box or refused (#199).
+"""Text is fitted to its box or refused: inside (#199) and cover (#200).
 
 Positions are panel inches measured from the emitted runs: a run's ink box is
 its advance width by its font's ascent / descent.
@@ -18,11 +18,13 @@ from holiday_card.core.card_request import CardRequest, build_card
 from holiday_card.core.compiler import CompileContext, compile_card
 from holiday_card.core.errors import TextOverflowError
 from holiday_card.core.export_targets import get_target
+from holiday_card.core.generators import CardGenerator
 from holiday_card.core.letter import LetterContent
 from holiday_card.core.markdown import parse_markdown
 from holiday_card.core.models import Card, FoldType, Panel, PanelPosition, TextElement
 from holiday_card.core.per_panel import build_per_panel_card, build_per_panel_context
 from holiday_card.core.render_ir import BeginGroup, DrawText, RenderCommand, TextRun
+from holiday_card.core.templates import load_template
 from holiday_card.core.text_measure import default_text_measurer
 from holiday_card.core.text_utils import wrap_text
 from letter_fixture import LETTER_143_MARKDOWN
@@ -208,13 +210,6 @@ def test_inside_truncate_still_prints_an_ellipsis() -> None:
     assert run.size_pt == 14.0
 
 
-def test_plain_front_text_is_not_fitted() -> None:
-    # Remove when #200 fits covers.
-    runs = _runs(_text(_paragraph(12), max_lines=2, y=0.4), "front")
-    assert len(runs) == 2
-    assert _baselines(runs)[0] == pytest.approx(0.4)
-
-
 @pytest.mark.parametrize("surface", ["rich_content", "letter_content"])
 def test_markdown_and_letters_are_fitted_on_any_panel(surface: str) -> None:
     content: Any = (
@@ -378,6 +373,137 @@ def test_rotated_text_that_leaves_the_panel_is_refused(
     expected = rf"note: at 9 pt it runs off the panel when rotated {rotation} degrees" + _ADVICE
     with pytest.raises(TextOverflowError, match=expected):
         _commands(text)
+
+
+# --- covers (#200) -------------------------------------------------------------
+
+
+def test_cover_shrink_wraps_instead_of_printing_an_ellipsis() -> None:
+    content = _paragraph(4)
+    runs = _runs(_text(content, overflow_strategy="shrink"), "front")
+    assert _words(runs) == content.split()
+    assert len(runs) > 1
+
+
+def test_cover_truncate_still_prints_an_ellipsis() -> None:
+    [run] = _runs(_text(_paragraph(4), overflow_strategy="truncate"), "front")
+    assert run.text.endswith("...")
+    assert run.size_pt == 14.0
+
+
+@pytest.mark.parametrize("min_font_size", [8, 14])
+def test_cover_smallest_size_is_min_font_size_not_9pt(min_font_size: int) -> None:
+    text = _text(_paragraph(41), width=1.5, font_size=20, min_font_size=min_font_size)
+    expected = (
+        rf"^text does not fit in t/front/note: at {min_font_size} pt it is "
+        rf"\d+\.\d in tall and the space is 4\.5 in" + _ADVICE
+    )
+    with pytest.raises(TextOverflowError, match=expected):
+        _commands(text, "front")
+
+
+@pytest.mark.parametrize(
+    ("template", "message", "lines"),
+    [
+        ("christmas-holiday-masterpiece", "Christmas wishes from our home to yours",
+         ["Christmas wishes from", "our home to yours"]),
+        ("christmas-festive-stripes", "Wishing you a warm and joyful Christmas",
+         ["Wishing you a warm", "and joyful Christmas"]),
+    ],
+)
+def test_cover_lines_are_balanced(template: str, message: str, lines: list[str]) -> None:
+    assert [run.text for run in _bundled(template, "front", message=message)] == lines
+
+
+def test_kept_cover_is_not_rebalanced() -> None:
+    content = _paragraph(2)
+    runs = _runs(_text(content), "front")
+    greedy = wrap_text(default_text_measurer(), content, "Helvetica", 14, 3.25 * 72)
+    assert [run.text for run in runs] == greedy
+    assert len(greedy[-1]) < len(greedy[0]) / 2  # balancing would even these out
+    assert _baselines(runs)[0] == pytest.approx(3.0)
+
+
+def test_cover_with_a_line_break_moves_up() -> None:
+    runs = _bundled(
+        "christmas-winter-sky", "front", message="Merry Christmas\nfrom all of us"
+    )
+    assert [run.text for run in runs] == ["Merry Christmas", "from all of us"]
+    ink = _ink(runs)
+    assert ink.bottom == pytest.approx(0.23, abs=_TOLERANCE)
+    assert ink.top <= 0.75 + _TOLERANCE
+    assert _baselines(runs)[0] > 0.3
+
+
+def test_cover_without_width_near_the_edge_does_not_move() -> None:
+    [run] = _bundled("generic-celebration", "front", message="Peace and blessings")
+    assert run.text == "Peace and blessings"
+    assert run.size_pt == 30.0
+    assert (run.origin.x / 72, run.origin.y / 72) == pytest.approx((2.125, 2.75))
+    assert 0 < _WIDTH - _ink([run]).right < 0.25
+
+
+def test_cover_without_width_wraps_inside_the_panel() -> None:
+    message = "Reluctantly: thinking of you"
+    runs = _bundled("generic-celebration", "front", message=message)
+    assert _words(runs) == message.split()
+    assert _sizes(runs) == {30.0}
+    ink = _ink(runs)
+    assert ink.left >= 0.25 - _TOLERANCE
+    assert ink.right <= _WIDTH - 0.25 + _TOLERANCE
+
+
+def test_auto_added_greeting_stays_on_the_panel() -> None:
+    template = load_template("christmas-classic").model_copy(deep=True)
+    [front] = [p for p in template.panels if p.position is PanelPosition.FRONT]
+    front.text_elements = []
+    message = "Merry Christmas to you all"
+    card = CardGenerator().create_card_from_template(template, message=message)
+    [front] = [p for p in card.panels if p.position is PanelPosition.FRONT]
+    runs = _runs(front.text_elements[0], "front")
+    assert _words(runs) == message.split()
+    assert {run.origin.x / 72 for run in runs} == {_WIDTH / 2}
+    assert _ink(runs).right <= _WIDTH - 0.25 + _TOLERANCE
+
+
+def test_cover_word_wider_than_the_panel_is_refused() -> None:
+    expected = (
+        r"^text does not fit in christmas-classic/front/greeting: at 12 pt a line is "
+        r"\d\.\d in wide and the space is 3\.7 in: 'M{37}\.\.\.'" + _ADVICE
+    )
+    with pytest.raises(TextOverflowError, match=expected):
+        _bundled("christmas-classic", "front", message="M" * 60)
+
+
+def test_cover_anchored_at_the_panel_edge_is_refused() -> None:
+    text = _text("Merry Christmas", x=0.05, width=3.75, alignment="center")
+    expected = r"at 8 pt a line is \d\.\d in wide and the space is 0\.0 in: '\w+'" + _ADVICE
+    with pytest.raises(TextOverflowError, match=expected):
+        _commands(text, "front")
+
+
+def test_cover_max_lines_does_not_drop_words() -> None:
+    content = _paragraph(4)
+    runs = _runs(_text(content, max_lines=1), "front")
+    assert _words(runs) == content.split()
+    assert _sizes(runs) == {14.0}
+
+
+def test_rotated_cover_that_fits_does_not_move() -> None:
+    [run] = _runs(_text("Up the side", x=0.3, y=0.2, rotation=90), "front")
+    assert (run.origin.x / 72, run.origin.y / 72) == pytest.approx((0.3, 0.2))
+    assert run.size_pt == 14.0
+
+
+def test_rotated_cover_is_laid_out_again_in_place_and_unbalanced() -> None:
+    # One line at 14 pt runs off the top; the room beside x limits the lines.
+    content = "Merry Christmas to every one of you and yours from all of us here"
+    text = _text(content, x=1.0, y=2.0, width=4.0, rotation=90)
+    runs = _runs(text, "front")
+    assert [run.text for run in runs] == wrap_text(
+        default_text_measurer(), content, "Helvetica", 14, 3.0 * 72
+    )
+    assert (runs[0].origin.x / 72, runs[0].origin.y / 72) == pytest.approx((1.0, 2.0))
 
 
 # --- targets -------------------------------------------------------------------

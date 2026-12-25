@@ -70,6 +70,17 @@ def test_guide_documents_the_text_box() -> None:
         assert fact in prose, fact
 
 
+def test_guide_explains_how_covers_are_fitted() -> None:
+    section = _GUIDE.read_text().split("\n## Text\n")[1].split("\n## ")[0]
+    prose = " ".join(section.split("```")[2].split())
+    for fact in (
+        "Cover text", "`min_font_size`", "No text is limited by `max_lines`",
+        "Only `overflow_strategy: truncate` prints an ellipsis", "subtitle", "exit 2",
+    ):
+        assert fact in prose, fact
+    assert "not fitted yet" not in prose
+
+
 @pytest.mark.parametrize("index", range(4))
 def test_fill_examples_are_valid(index: int) -> None:
     fills = _blocks_with("fill")
