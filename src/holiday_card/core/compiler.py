@@ -1627,8 +1627,12 @@ def _fit_text(
     if complete and _ink_inside(inked, today):
         return commands
 
+    # Wrapping cannot take a line of only spaces; it prints like an empty one.
+    content = "\n".join(line if line.strip() else "" for line in text.content.split("\n"))
+
     def lay_out(size: int, width_in: float = limit_in) -> list[RenderCommand]:
         resized = text.model_copy(update={
+            "content": content,
             "font_size": size, "min_font_size": size,
             "width": max(width_in, 1e-6),  # 0 would mean "no width": one word per line
             "overflow_strategy": OverflowStrategy.WRAP, "max_lines": None,
