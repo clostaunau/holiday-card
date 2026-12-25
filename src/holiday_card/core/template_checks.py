@@ -23,6 +23,7 @@ from holiday_card.core.models import (
     Circle,
     Line,
     Panel,
+    PanelPosition,
     Rectangle,
     Shape,
     Star,
@@ -54,9 +55,10 @@ def check_template(template: Template) -> list[TemplateProblem]:
     """Return every problem in ``template``, never just the first.
 
     Checks, in order: font names (``FONT_MAP`` ∪ ``CURATED_FONTS`` unless
-    ``font_file`` is set), element bounds (text anchor, shape bbox, image
-    rect inside ``[0, width] × [0, height]`` of the panel; SVG paths use
-    their compiled bbox, other shapes their geometry turned by ``rotation``), the
+    ``font_file`` is set), element bounds (text anchor, ``width`` of inside
+    text, shape bbox, image rect inside ``[0, width] × [0, height]`` of the
+    panel; SVG paths use their compiled bbox, other shapes their geometry
+    turned by ``rotation``), the
     ``default_theme_id``, and a compile smoke test that turns a
     compile-time refusal into a problem. Pure apart from theme and font
     lookups; ``[]`` means the template is valid.
@@ -104,6 +106,18 @@ def _check_bounds(template: Template) -> Iterable[TemplateProblem]:
                     yield TemplateProblem(
                         f"{_element_path(panel, 'text_elements', index, text)}.{edge}",
                         f"{edge} {height:g} in is above the {_panel_size(panel)} panel",
+                    )
+            # The compiler trusts an authored width, so text can wrap off the panel.
+            inside = panel.position in (PanelPosition.INSIDE_LEFT, PanelPosition.INSIDE_RIGHT)
+            if inside and text.width and not text.rotation:
+                share = {"left": 0.0, "center": 0.5, "right": 1.0}[text.alignment.value]
+                left = text.x - share * text.width
+                right = left + text.width
+                if left < -_EPSILON or right > panel.width + _EPSILON:
+                    yield TemplateProblem(
+                        f"{_element_path(panel, 'text_elements', index, text)}.width",
+                        f"text runs from {round(left, 3):g} to {round(right, 3):g} in "
+                        f"across, outside the {_panel_size(panel)} panel",
                     )
         for index, shape in enumerate(panel.shape_elements):
             box = _shape_box(shape, panel)

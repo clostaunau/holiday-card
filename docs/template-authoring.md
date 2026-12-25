@@ -155,6 +155,10 @@ with `overflow_strategy: truncate` is not fitted and may end in "...".
 Rotated text is never moved, and has to stay on the panel instead of in
 the box. Other plain text on the front and back is not fitted yet.
 
+Keep `width` on the panel: long text wraps to the full `width`, even past
+the edge. `create` does not check this, but `validate` reports inside text
+whose `width` crosses the panel edge.
+
 Set `box_top` and `box_bottom` when the panel that takes the message has
 art or a photo. The compiler does not look for them, so a long letter
 prints over anything inside the box.
