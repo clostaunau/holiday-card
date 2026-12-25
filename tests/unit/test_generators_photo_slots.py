@@ -203,3 +203,60 @@ class TestAIAssetRefused:
             fill_photo_slots(card, [red_jpg, asset])
         assert card == before
         assert _sources(card) == [PLACEHOLDER, PLACEHOLDER]
+
+
+class TestUnfilledPhotoSlots:
+    """#195: a slot is unfilled while the bundled placeholder is still in it."""
+
+    @staticmethod
+    def _bundled(slot: str | None) -> ImageElement:
+        from holiday_card.core.data_paths import data_path
+
+        element = _img(slot)
+        element.source_path = str(data_path("templates") / "christmas" / "placeholder-photo.jpg")
+        return element
+
+    @pytest.mark.parametrize(
+        ("template_id", "slots"),
+        [
+            ("christmas-photo-ornament", ["photo", "photo-2", "photo-3", "photo-4", "photo-5"]),
+            ("christmas-holiday-masterpiece", ["photo", "photo-2"]),
+            ("christmas-family-photo", ["photo"]),
+            ("birthday-photo", ["photo"]),
+            ("mothers-day-photo", ["photo"]),
+        ],
+    )
+    def test_shipped_templates_list_their_slots(
+        self, template_id: str, slots: list[str],
+    ) -> None:
+        from holiday_card.core.generators import CardGenerator, unfilled_photo_slots
+
+        assert unfilled_photo_slots(CardGenerator().create_card(template_id)) == slots
+
+    def test_partly_filled_card_lists_only_the_rest(
+        self, red_jpg: Path, blue_png: Path,
+    ) -> None:
+        from holiday_card.core.generators import CardGenerator, unfilled_photo_slots
+
+        card = CardGenerator().create_card(
+            "christmas-photo-ornament", photos=[red_jpg, blue_png],
+        )
+        assert unfilled_photo_slots(card) == ["photo-3", "photo-4", "photo-5"]
+
+    def test_shared_slot_is_listed_once(self) -> None:
+        from holiday_card.core.generators import unfilled_photo_slots
+
+        # Two in the front panel, one inside, and out of slot order.
+        card = _card(self._bundled("photo-2"), self._bundled("photo"), self._bundled("photo"))
+        assert unfilled_photo_slots(card) == ["photo", "photo-2"]
+
+    def test_placeholder_without_a_slot_is_ignored(self) -> None:
+        from holiday_card.core.generators import unfilled_photo_slots
+
+        assert unfilled_photo_slots(_card(self._bundled(None))) == []
+
+    def test_missing_slot_image_still_raises_image_source_error(self, tmp_path: Path) -> None:
+        from holiday_card.core.generators import CardGenerator
+
+        with pytest.raises(ImageSourceError, match="not found"):
+            CardGenerator().generate(_card(_img("photo")), tmp_path / "card.pdf")

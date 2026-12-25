@@ -390,3 +390,18 @@ class TestSharedPipeline:
         assert "CardRequest(" in source
         assert "create_card(" not in source
         assert "_VOICES" not in source
+
+
+def test_thumbnail_of_photo_template_does_not_warn(tmp_path: Path) -> None:
+    """#195: the gallery shows the placeholder on purpose."""
+    import warnings
+
+    from holiday_card.core.data_paths import data_path
+    from holiday_card.core.images import PlaceholderPhotoWarning
+
+    out = tmp_path / "thumb.png"
+    module = _load_build_module()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PlaceholderPhotoWarning)
+        module._render_thumbnail("christmas-family-photo", out, 72, data_path("templates"))
+    assert out.exists()
