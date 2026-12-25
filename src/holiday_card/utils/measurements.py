@@ -22,10 +22,25 @@ PAGE_HEIGHT: float = 11.0  # inches
 # Safety margins
 SAFE_MARGIN: float = 0.25  # inches - minimum margin from all edges
 
-# Default bleed extension past the trim edge. 0.125" is the industry
-# default that every POD service (MOO, Vistaprint, Catprint, Printful)
-# accepts. Cards opt into a different value via Card.bleed / Panel.bleed.
+# Default bleed extension past the trim edge: the common US commercial-print
+# figure, used by ``per-panel-pdf``. A target for a printer that publishes its
+# own size sets its own bleed (``MOO_A6_BLEED_MM``). Cards opt into a different
+# value via Card.bleed / Panel.bleed.
 DEFAULT_BLEED: float = 0.125  # inches
+
+MM_PER_INCH: float = 25.4
+
+# MOO A6 greeting card, per panel, from MOO's design guidelines (both pages
+# read 2026-12-24):
+#   UK https://www.moo.com/uk/greeting-cards/design-guidelines
+#      bleed area 109 x 152 mm, trim 105 x 148 mm, safe area 101 x 144 mm
+#   US https://www.moo.com/us/greeting-cards/design-guidelines
+#      bleed area 4.21 x 5.98 in (106.9 x 151.9 mm), trim 4.13 x 5.83 in,
+#      safe area 3.97 x 5.69 in
+# The two disagree on bleed width: 109 mm (UK) or 107 mm (US, and the UK
+# page's size tile). These are the UK figures: 2 mm on every side.
+MOO_A6_TRIM_MM: tuple[float, float] = (105.0, 148.0)
+MOO_A6_BLEED_MM: float = 2.0
 
 # PDF conversion
 POINTS_PER_INCH: float = 72.0  # PDF points per inch
@@ -130,6 +145,11 @@ def validate_within_panel(
     return not y + height > panel_height - SAFE_MARGIN
 
 
+def mm_to_inches(mm: float) -> float:
+    """Convert millimetres to inches, unrounded."""
+    return mm / MM_PER_INCH
+
+
 @dataclass(frozen=True)
 class PageGeometry:
     """Print-pipeline page geometry: sheet → bleed/media → trim → safe.
@@ -138,9 +158,8 @@ class PageGeometry:
     the PDF/X box model and what every commercial RIP expects to find:
 
     * **Sheet** — the physical paper the press feeds (e.g. US Letter
-      8.5×11). For home-printer workflows ``sheet == trim``; for
-      multi-up imposition (``--export-for moo-a6``, future) sheet is
-      larger than trim.
+      8.5×11). Every current geometry has ``sheet == trim``; only a
+      multi-up imposition would make the sheet larger.
     * **Trim** — the finished card after cutting. Coordinates inside the
       compiler/IR are expressed relative to the trim box's bottom-left
       corner.
@@ -187,18 +206,20 @@ class PageGeometry:
 
     @classmethod
     def moo_a6(cls) -> PageGeometry:
-        """A6 (4.13×5.83) folded card with MOO's required 0.125" bleed.
+        """One panel of MOO's A6 folded card: 105×148 mm trim, 2 mm bleed.
 
-        Stub for the upcoming ``--export-for moo-a6`` PR; no current
-        caller, but ships here so the geometry registry has its first
-        entry.
+        The page of the ``moo-a6`` export target (#196). The figures and
+        their source are at ``MOO_A6_TRIM_MM``; the inch values are not
+        rounded, so the PDF boxes are MOO's millimetres. The safe margin
+        stays at ``SAFE_MARGIN``, stricter than MOO's 2 mm.
         """
+        width_in, height_in = (mm_to_inches(mm) for mm in MOO_A6_TRIM_MM)
         return cls(
-            sheet_width_in=4.13,
-            sheet_height_in=5.83,
-            trim_width_in=4.13,
-            trim_height_in=5.83,
-            bleed_in=0.125,
+            sheet_width_in=width_in,
+            sheet_height_in=height_in,
+            trim_width_in=width_in,
+            trim_height_in=height_in,
+            bleed_in=mm_to_inches(MOO_A6_BLEED_MM),
         )
 
     @property

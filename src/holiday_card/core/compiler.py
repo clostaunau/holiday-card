@@ -139,7 +139,7 @@ class CompileContext:
     **no bleed** (D7, #59), which is what ``preview``, ``--debug-emit-ir``
     and the ``letter`` export target use. Background bleed extension is
     capped at ``geometry.bleed_in``, so on this default page nothing
-    extends past the trim. POD targets pass a geometry with 0.125".
+    extends past the trim. POD targets pass a geometry with their own bleed.
     """
 
     geometry: PageGeometry = field(default_factory=PageGeometry.us_letter)

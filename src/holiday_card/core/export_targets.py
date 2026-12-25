@@ -19,9 +19,11 @@ from typing import Literal
 
 from holiday_card.utils.measurements import (
     DEFAULT_BLEED,
+    MOO_A6_BLEED_MM,
     SAFE_MARGIN,
     PageGeometry,
     PanelFit,
+    mm_to_inches,
 )
 
 __all__ = [
@@ -120,13 +122,13 @@ REGISTRY: dict[str, ExportTarget] = {
         name="moo-a6",
         description=(
             "MOO A6 folded card: each panel as a separate PDF/SVG/PNG "
-            "at 4.13\"x5.83\" trim + 0.125\" bleed. Panel art is "
+            "at 105 x 148 mm trim + 2 mm bleed. Panel art is "
             "scaled to fill the trim and the overflow is cropped (text "
             "that crosses the safe zone is warned about; --panel-fit "
-            "letterbox opts out). PDF output is CMYK + PDF/X-1a:2003 "
-            "compliant for direct MOO submission."
+            "letterbox opts out). PDF output is CMYK + PDF/X-1a:2003."
         ),
         layout="per-panel",
+        bleed_in=mm_to_inches(MOO_A6_BLEED_MM),
         geometry=PageGeometry.moo_a6(),
         panel_fit="fill",
         fold_marks_default=False,

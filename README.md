@@ -15,7 +15,8 @@ That picks a voiced greeting from the curated sentiment library,
 renders it in Playfair Display + Cormorant, exports as a true 8.5×11
 US Letter imposition (no bleed, so your print dialog never has to
 "fit to page"), and saves a PDF you can drop on your home printer.
-The `--export-for` POD targets carry the 0.125" bleed a press needs.
+The `--export-for` POD targets carry the bleed their printer needs:
+0.125" for `per-panel-pdf`, 2 mm for `moo-a6`.
 
 ## Why this exists
 
@@ -64,7 +65,7 @@ holiday-card create christmas-classic -m "Merry Christmas, Sarah" \
 
 # 3. Export per-panel files for a POD service
 holiday-card create christmas-classic --export-for moo-a6 -o ./moo/
-# → ./moo/{front,back,inside-left,inside-right}.pdf at A6 trim + 0.125" bleed
+# → ./moo/{front,back,inside-left,inside-right}.pdf at A6 trim + 2 mm bleed
 #   Each panel is scaled to fill the A6 trim and the overflow is cropped; text
 #   that crosses the 0.25" safe zone prints a `Warning:` (exit 0).
 #   `--panel-fit letterbox` fits the whole panel instead (white bands top/bottom).
@@ -92,7 +93,7 @@ holiday-card create birthday-balloons --inside-message-md letter.md
 | **Sentiments** | 303 hand-tagged copy lines across 9 occasions × up-to-5 voices × 2 roles. Sympathy-class occasions ship a curated voice subset ("absent rather than wrong" — witty + irreverent never appear for grief contexts) |
 | **Fonts** | 6 curated SIL OFL families (Cormorant Garamond, Playfair Display, Lato, Inter, Caveat, Comfortaa) embedded in every PDF, and as glyph subsets in every SVG |
 | **Photo cards** | `ImageElement` + circle / rectangle / ellipse / star clip masks; render a portrait into a styled frame |
-| **POD targets** | `letter` (single imposed 8.5×11 sheet for home printing, no bleed), `per-panel-pdf` (native trim per panel + 0.125" bleed), `moo-a6` (A6 + 0.125" bleed, art scaled to fill the trim and cropped — `--panel-fit letterbox` to fit it whole — + DeviceCMYK PDF/X-1a:2003 + GRACoL2013 ICC) |
+| **POD targets** | `letter` (single imposed 8.5×11 sheet for home printing, no bleed), `per-panel-pdf` (native trim per panel + 0.125" bleed), `moo-a6` (A6 trim + 2 mm bleed, art scaled to fill the trim and cropped — `--panel-fit letterbox` to fit it whole — + DeviceCMYK PDF/X-1a:2003 + GRACoL2013 ICC) |
 | **Output formats** | PDF (default), SVG (self-contained: fonts are embedded as glyph subsets, photos as data URIs, so it renders the same on any machine) from `create`; PNG from `preview` (`create --format png` is refused) |
 | **Quality gates** | ruff + mypy strict + pytest (branch-coverage floor 92%) + a CI-run check that every `holiday-card` example in this README exits 0 + per-panel 144 DPI visual-regression gate (PNG and PDF rasters) across all 21 templates + a smoke job that installs the built wheel and runs it outside any checkout, covering each voice and the CMYK export |
 
@@ -372,7 +373,7 @@ Set `HOLIDAY_CARD_AI_PROVIDER=openrouter` to make it your default
   for models whose `ai-asset models` row says `TRANSPARENT yes`; today
   that is only `--provider openrouter --model openai/gpt-image-2.5-sunburst`,
   enabled after a live call proved real alpha. Its 3:4 output is
-  1152 × 1536, so a `moo-a6` motif warns at 252.6 PPI.
+  1152 × 1536, so a `moo-a6` motif warns at 256.6 PPI.
 * **Cost cap** — `--max-cost USD` (opt-in) estimates an *upper bound*
   for the call **offline**, from the curated price list and its cited
   vendor bounds, and refuses with exit 2 before any call when the
@@ -402,7 +403,7 @@ Guardrails that ship on by default (see
 * **Image-reference mode default** — `--reference` is required (the
   style anchor); `--unsafe-no-style-anchor` opts out (discouraged).
 * **POD-aware sizing** — the baked PNG is exactly the `--export-for`
-  target's trim + 2×bleed at 300 PPI (1314×1824 px for `moo-a6`), tagged
+  target's trim + 2×bleed at 300 PPI (1288×1796 px for `moo-a6`), tagged
   sRGB IEC61966-2.1 with `dpi=300`. The request is what each provider
   accepts: OpenAI is asked for pixels (`gpt-image-2` by default: the
   target rounded up to 16-px multiples; legacy fixed-size models get
