@@ -684,14 +684,15 @@ class TextElement(BaseModel):
     max_lines: int | None = Field(
         default=None,
         ge=1,
-        description="Maximum lines when using WRAP strategy (None = unlimited). Does not "
-        "limit inside text or letters: their box does."
+        description="Lines the WRAP strategy tries first (None = unlimited). Never drops "
+        "words: text that needs more lines is laid out again without this limit."
     )
     min_font_size: int = Field(
         default=8,
         ge=6,
         le=72,
-        description="Minimum font size for SHRINK strategy (points)"
+        description="Smallest size text is shrunk to before it is refused, in points. "
+        "Inside text and letters stop at 9 if this is smaller."
     )
     box_top: float | None = Field(
         default=None,

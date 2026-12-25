@@ -1939,12 +1939,12 @@
             }
           ],
           "default": null,
-          "description": "Maximum lines when using WRAP strategy (None = unlimited). Does not limit inside text or letters: their box does.",
+          "description": "Lines the WRAP strategy tries first (None = unlimited). Never drops words: text that needs more lines is laid out again without this limit.",
           "title": "Max Lines"
         },
         "min_font_size": {
           "default": 8,
-          "description": "Minimum font size for SHRINK strategy (points)",
+          "description": "Smallest size text is shrunk to before it is refused, in points. Inside text and letters stop at 9 if this is smaller.",
           "maximum": 72,
           "minimum": 6,
           "title": "Min Font Size",

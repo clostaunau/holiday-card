@@ -250,6 +250,8 @@ panels:
         x: 2.125
         y: 4.85
         width: 3.5
+        box_top: 5.25
+        box_bottom: 4.7
         font_family: "Comfortaa"  # rounded display matches the playful balloon aesthetic
         font_size: 32
         font_style: "bold"
