@@ -61,6 +61,7 @@ from holiday_card.core.models import (
     TextElement,
     Triangle,
 )
+from holiday_card.core.printable_text import normalize_text, require_glyphs
 from holiday_card.core.render_ir import (
     AI_IMAGERY_METADATA_KEY,
     RGBA,
@@ -368,7 +369,8 @@ def _compile_panel(
             out.extend(emit(_compile_shape(element, panel), _element_label(panel, element)))
         elif kind == "text":
             assert isinstance(element, TextElement)  # narrowed via _flatten_and_sort
-            text_commands = _compile_text(element, panel, measurer)
+            text_commands = _compile_text(_printable_copy(element, measurer), panel, measurer)
+            _require_drawn_glyphs(text_commands, f"{where_panel}/{element.id}", measurer)
             if fit is not None:
                 _warn_outside_safe_zone(
                     text_commands, fit, ctx.geometry, measurer,
@@ -412,6 +414,65 @@ def _require_known_font(font_id: str, where: str, measurer: TextMeasurer) -> Non
         raise UnknownFontError(
             f"unknown font {font_id!r} in {where}. Available: {', '.join(sorted(known))}"
         )
+
+
+def _printable_copy(text: TextElement, measurer: TextMeasurer) -> TextElement:
+    """Copy ``text`` with the surface that will be drawn normalized (#197).
+
+    Mirrors ``_compile_text_body``'s choice (letter, rich, plain) and gives
+    each part the font that draws it, so widths are measured on what prints.
+    """
+    from holiday_card.core.markdown import font_id_for_run
+
+    font_id = _styled_font_id(text)
+    letter = text.letter_content
+    if letter is not None and not letter.is_empty():
+        fonts = dict.fromkeys(("salutation", "body", "signoff", "signature", "postscript"), font_id)
+        fonts["signature"] = letter.signature_font_family or font_id
+        parts = {
+            # Stripped again: LetterContent did it before invisible characters went.
+            name: normalize_text(getattr(letter, name), font, measurer).strip()
+            for name, font in fonts.items()
+        }
+        # No content: a letter that normalizes to nothing must not fall through to it.
+        return text.model_copy(
+            update={"content": "", "letter_content": letter.model_copy(update=parts)}
+        )
+
+    if text.rich_content is not None:
+        family = text.font_family or "Helvetica"
+        paragraphs = [
+            paragraph.model_copy(update={"hard_lines": [
+                [
+                    run.model_copy(update={"text": normalize_text(
+                        run.text,
+                        font_id_for_run(family, bold=run.bold, italic=run.italic),
+                        measurer,
+                    ).replace("\n", " ")})  # lines are already split
+                    for run in line
+                ]
+                for line in paragraph.hard_lines
+            ]})
+            for paragraph in text.rich_content.paragraphs
+        ]
+        return text.model_copy(update={
+            "rich_content": text.rich_content.model_copy(update={"paragraphs": paragraphs})
+        })
+
+    return text.model_copy(update={"content": normalize_text(text.content, font_id, measurer)})
+
+
+def _require_drawn_glyphs(
+    commands: list[RenderCommand], where: str, measurer: TextMeasurer
+) -> None:
+    # Joined per font, in drawing order: one error lists every character of a font.
+    drawn: dict[str, str] = {}
+    for command in commands:
+        if isinstance(command, DrawText):
+            run = command.run
+            drawn[run.font_id] = drawn.get(run.font_id, "") + run.text
+    for font_id, text in drawn.items():
+        require_glyphs(text, font_id, where, measurer)
 
 
 def _panel_transform(panel: Panel) -> Transform:

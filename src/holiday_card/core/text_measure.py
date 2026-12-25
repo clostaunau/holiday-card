@@ -36,6 +36,10 @@ class TextMeasurer(Protocol):
         """Every ``font_id`` this measurer (and so the backends) can handle."""
         ...
 
+    def missing_glyphs(self, text: str, font_id: str) -> tuple[str, ...]:
+        """Distinct characters of text that font_id cannot draw, in order of appearance."""
+        ...
+
 
 _default_factory: Callable[[], TextMeasurer] | None = None
 

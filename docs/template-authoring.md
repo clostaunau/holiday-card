@@ -158,6 +158,12 @@ Prefer `font_style` to a variant ID: `font_family: Cormorant` with
 `font_style: italic` renders `Cormorant-Italic`. Inter, Caveat and
 Comfortaa have no bold or italic, so those styles render regular.
 
+A character the font lacks is refused: `create`, `preview` and `validate`
+exit 2 and name the character and the font, and no file is written. Emoji
+are not supported in any font. Decomposed accents (`e` followed by a
+combining U+0301) are composed automatically; an accent with no
+precomposed letter is refused.
+
 ## Shapes
 
 Every shape takes `id`, `z_index`, `opacity` (0–1), `rotation` (degrees,

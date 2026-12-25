@@ -830,3 +830,112 @@ class TestSafeZoneWarning:
         with warnings.catch_warnings():
             warnings.simplefilter("error", SafeZoneWarning)
             compile_card(self._card(text), _fit_ctx("native"))
+
+
+# ---------------------------------------------------------------------------
+# Printable text: composed, cleaned, and refused when the font lacks it (#197)
+# ---------------------------------------------------------------------------
+
+
+def _template_ids() -> list[str]:
+    from holiday_card.core.templates import discover_templates
+
+    return sorted(t["id"] for t in discover_templates())
+
+
+def _nfd_text(surface: str, form: str) -> TextElement:
+    from unicodedata import normalize
+
+    from holiday_card.core.letter import LetterContent
+    from holiday_card.core.markdown import parse_markdown
+
+    def f(s: str) -> str:
+        return normalize(form, s)  # type: ignore[arg-type]
+
+    shared: dict[str, object] = {"id": "t", "font_family": "Cormorant", "width": 2.0}
+    if surface == "plain":
+        return _text(content=f("José and Zoë wish you a Noël of joy"), **shared)
+    if surface == "markdown":
+        rich = parse_markdown(f("José and **Zoë** wish *you a Noël* of joy"))
+        return _text(content="", rich_content=rich, **shared)
+    letter = LetterContent(
+        salutation=f("Dear José,"), body=f("A Noël of joy\n\nto Chloé"), signoff=f("À bientôt,"),
+        signature=f("Zoë"), postscript=f("PS: crème brûlée"), signature_font_family="Caveat",
+    )
+    return _text(content="", letter_content=letter, **shared)
+
+
+class TestPrintableText:
+    @pytest.mark.parametrize("template_id", _template_ids())
+    def test_bundled_templates_have_no_missing_glyphs(self, template_id: str) -> None:
+        from holiday_card.core.text_measure import default_text_measurer
+
+        measurer = default_text_measurer()
+        draws = _draws(compile_card(CardGenerator().create_card(template_id)))
+        assert draws
+        for draw in draws:
+            assert measurer.missing_glyphs(draw.run.text, draw.run.font_id) == ()
+
+    @pytest.mark.parametrize("surface", ["plain", "markdown", "letter"])
+    def test_nfd_and_nfc_text_compile_to_the_same_ir(self, surface: str) -> None:
+        nfd, nfc = _nfd_text(surface, "NFD"), _nfd_text(surface, "NFC")
+        assert nfd != nfc
+        composed = compile_card(_text_card(nfc))
+        assert compile_card(_text_card(nfd)) == composed
+        assert any("\u00e9" in d.run.text for d in _draws(composed))
+
+    def test_compiling_does_not_change_the_card(self) -> None:
+        card = _text_card(_nfd_text("letter", "NFD"))
+        before = card.model_copy(deep=True)
+        compile_card(card)
+        assert card == before
+
+    def test_a_mark_that_starts_a_markdown_run_is_refused(self) -> None:
+        from holiday_card.core.errors import MissingGlyphError
+        from holiday_card.core.markdown import parse_markdown
+
+        text = _text(id="t", content="", rich_content=parse_markdown("**Jose**\u0301"))
+        with pytest.raises(MissingGlyphError, match="U\\+0301 COMBINING ACUTE ACCENT"):
+            compile_card(_text_card(text))
+
+    def test_a_line_break_inside_a_markdown_run_becomes_a_space(self) -> None:
+        from holiday_card.core.markdown import parse_markdown
+
+        text = _text(id="t", content="", rich_content=parse_markdown("one\u2028two"))
+        assert [d.run.text for d in _draws(compile_card(_text_card(text)))] == ["one two"]
+
+    def test_a_letter_of_invisible_characters_draws_nothing(self) -> None:
+        # It must not fall through to the element's plain content.
+        from holiday_card.core.letter import LetterContent
+
+        text = _text(id="t", content="hidden", letter_content=LetterContent(body="\u200b"))
+        assert _draws(compile_card(_text_card(text))) == []
+
+    def test_an_empty_letter_draws_the_plain_content(self) -> None:
+        from holiday_card.core.letter import LetterContent
+
+        text = _text(id="t", content="plain", letter_content=LetterContent())
+        assert [d.run.text for d in _draws(compile_card(_text_card(text)))] == ["plain"]
+
+    @pytest.mark.parametrize("surface", ["plain", "markdown", "letter"])
+    def test_the_flattener_gets_the_yaml_index_of_a_text(
+        self, surface: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # _element_label finds the element by identity: the normalized copy has no index.
+        # Recorded, because no text element can be translucent and so raise with its label.
+        from holiday_card.core.flatten import Flattener
+
+        labels: list[str] = []
+        flatten = Flattener.element
+
+        def record(self: Flattener, commands: list[object], *, where: str) -> list[object]:
+            labels.append(where)
+            return flatten(self, commands, where=where)  # type: ignore[arg-type, return-value]
+
+        monkeypatch.setattr(Flattener, "element", record)
+        compile_card(_text_card(_nfd_text(surface, "NFD")), CompileContext(flatten_transparency=True))
+        assert "fail-loud-fixture/front/text_elements[0] (TextElement, id 't')" in labels
+
+    def test_unknown_font_is_reported_before_missing_glyphs(self) -> None:
+        with pytest.raises(UnknownFontError):
+            compile_card(_text_card(_text(id="t", content="李", font_family="NotAFont")))
