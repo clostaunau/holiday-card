@@ -145,6 +145,17 @@ class TestCompileSmoke:
         assert _paths(problems) == ["<compile>"]
         assert "background_image" in problems[0].message
 
+    def test_missing_glyph_is_a_compile_problem(self) -> None:
+        data = _classic_data()
+        greeting = _greeting(data)
+        greeting["content"] = "Merry 🎄"
+
+        problems = _check(data)
+
+        assert _paths(problems) == ["<compile>"]
+        assert "cannot draw '🎄' (U+1F384 CHRISTMAS TREE)" in problems[0].message
+        assert "/front/greeting" in problems[0].message
+
     def test_unknown_font_is_not_reported_twice(self) -> None:
         # compile_card would also refuse the font; one problem is enough.
         data = _classic_data()

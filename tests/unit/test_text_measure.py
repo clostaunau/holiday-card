@@ -20,6 +20,8 @@ from holiday_card.core.compiler import (
 )
 from holiday_card.core.export_targets import get_target
 from holiday_card.core.flatten import flatten_transparency
+from holiday_card.core.letter import LetterContent
+from holiday_card.core.markdown import parse_markdown
 from holiday_card.core.models import (
     Card,
     Color,
@@ -43,9 +45,15 @@ from holiday_card.core.text_utils import measure_text, shrink_to_fit, wrap_text
 class FixedWidthMeasurer:
     """Every glyph is half an em wide; ascent 0.8 em, descent -0.2 em."""
 
-    def __init__(self, fonts: frozenset[str] = frozenset({"Helvetica", "Mono"})) -> None:
+    def __init__(
+        self,
+        fonts: frozenset[str] = frozenset({"Helvetica", "Mono"}),
+        missing: frozenset[str] = frozenset(),
+    ) -> None:
         self.fonts = fonts
+        self.missing = missing
         self.calls: list[tuple[str, str, float]] = []
+        self.glyph_calls: list[tuple[str, str]] = []
 
     def string_width(self, text: str, font_id: str, size_pt: float) -> float:
         self.calls.append((text, font_id, size_pt))
@@ -56,6 +64,10 @@ class FixedWidthMeasurer:
 
     def known_font_ids(self) -> frozenset[str]:
         return self.fonts
+
+    def missing_glyphs(self, text: str, font_id: str) -> tuple[str, ...]:
+        self.glyph_calls.append((text, font_id))
+        return tuple(dict.fromkeys(c for c in text if c in self.missing))
 
 
 def _card(text: TextElement) -> Card:
@@ -174,3 +186,102 @@ def test_package_registers_a_default_measurer() -> None:
     measurer = default_text_measurer()
     assert measurer.string_width("Hello", "Helvetica", 12) > 0
     assert "Cormorant" in measurer.known_font_ids()
+
+
+# ---------------------------------------------------------------------------
+# Characters the font cannot draw (#197)
+# ---------------------------------------------------------------------------
+
+_THIN = "\u2009"  # a space the fake lacks: normalizing replaces it, so it is never drawn
+
+_LETTER = LetterContent(
+    salutation=f"Dear{_THIN}M,", body=f"Be{_THIN}merry.", signoff=f"With{_THIN}love,",
+    signature=f"The{_THIN}Cs", postscript=f"PS{_THIN}hi", signature_font_family="Caveat",
+)
+
+
+@pytest.mark.parametrize("width", [None, 3.0])
+@pytest.mark.parametrize(
+    ("surface", "expected"),
+    [
+        ({"content": f"a{_THIN}b", "font_style": "bold"}, ["Cormorant-Bold"]),
+        (
+            # font_style is ignored here: the Markdown markers pick the font.
+            {"content": "", "font_style": "bold", "rich_content": parse_markdown(
+                f"a{_THIN}b **c{_THIN}d** *e{_THIN}f*"
+            )},
+            ["Cormorant", "Cormorant-Bold", "Cormorant-Italic"],
+        ),
+        (
+            {"content": "", "font_style": "italic", "letter_content": _LETTER},
+            ["Cormorant-Italic"] * 3 + ["Caveat", "Cormorant-Italic"],
+        ),
+    ],
+    ids=["plain", "markdown", "letter"],
+)
+def test_each_surface_is_checked_with_the_font_that_draws_it(
+    surface: dict[str, object], expected: list[str], width: float | None
+) -> None:
+    measurer = FixedWidthMeasurer(
+        fonts=frozenset({"Cormorant", "Caveat"}), missing=frozenset({_THIN})
+    )
+    text = TextElement(
+        x=0.25, y=4.0, width=width, font_family="Cormorant", color=Color(r=0, g=0, b=0),
+        **surface,  # type: ignore[arg-type]
+    )
+    commands = compile_card(_card(text), CompileContext(impose=False, measurer=measurer))
+
+    drawn = [(d.run.text, d.run.font_id) for d in _texts(commands)]
+    assert [font for _t, font in drawn if _t.strip()] == expected
+    assert not any(_THIN in t for t, _font in drawn)
+    # Before layout: each part was normalized with the font that draws it.
+    normalized = [font for t, font in measurer.glyph_calls if _THIN in t]
+    assert normalized == expected
+    # After layout: every drawn character was checked against its own font.
+    checked = [(t, font) for t, font in measurer.glyph_calls if _THIN not in t]
+    for drawn_text, font in drawn:
+        assert any(drawn_text in t and font == f for t, f in checked)
+
+
+def test_text_is_normalized_before_it_is_measured() -> None:
+    # 18 characters fit at 12 pt; the soft hyphens and the marks must not count.
+    text = TextElement(
+        content="Jose\u0301 ab\u00adcd ef\u00adgh Zoe\u0308",
+        x=0.25, y=4.0, width=1.5, font_family="Mono", font_size=12, min_font_size=12,
+        overflow_strategy=OverflowStrategy.WRAP, color=Color(r=0, g=0, b=0),
+    )
+    commands = compile_card(
+        _card(text), CompileContext(impose=False, measurer=FixedWidthMeasurer())
+    )
+    assert [d.run.text for d in _texts(commands)] == ["Jos\u00e9 abcd efgh Zo\u00eb"]
+
+
+def test_one_error_lists_every_missing_character_of_the_element() -> None:
+    from holiday_card.core.errors import MissingGlyphError
+
+    text = TextElement(
+        id="greeting", content="one X\ntwo\nthree Y X", x=0.5, y=4.0, font_family="Mono",
+        color=Color(r=0, g=0, b=0),
+    )
+    measurer = FixedWidthMeasurer(missing=frozenset({"X", "Y"}))
+    with pytest.raises(MissingGlyphError) as exc:
+        compile_card(_card(text), CompileContext(impose=False, measurer=measurer))
+    assert str(exc.value).startswith(
+        "font 'Mono' cannot draw 'X' (U+0058 LATIN CAPITAL LETTER X), "
+        "'Y' (U+0059 LATIN CAPITAL LETTER Y) in t/front/greeting."
+    )
+
+
+def test_the_first_drawn_font_is_reported_when_two_fail() -> None:
+    from holiday_card.core.errors import MissingGlyphError
+
+    text = TextElement(
+        content="", rich_content=parse_markdown("**X** Y"), x=0.5, y=4.0,
+        font_family="Cormorant", color=Color(r=0, g=0, b=0),
+    )
+    measurer = FixedWidthMeasurer(
+        fonts=frozenset({"Cormorant"}), missing=frozenset({"X", "Y"})
+    )
+    with pytest.raises(MissingGlyphError, match="font 'Cormorant-Bold' cannot draw 'X'") as exc:
+        compile_card(_card(text), CompileContext(impose=False, measurer=measurer))
+    assert "'Y'" not in str(exc.value)
