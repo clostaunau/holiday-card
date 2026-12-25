@@ -10,7 +10,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
-__all__ = ["CardGenerator", "PhotoSlotError", "Renderer", "fill_photo_slots"]
+__all__ = [
+    "CardGenerator",
+    "PhotoSlotError",
+    "Renderer",
+    "fill_photo_slots",
+    "unfilled_photo_slots",
+]
 
 from holiday_card.core.ai_provenance import is_ai_asset, photo_slot_refusal
 from holiday_card.core.compiler import compile_card
@@ -18,8 +24,10 @@ from holiday_card.core.export_targets import ExportTarget, get_target
 from holiday_card.core.images import (
     LowResolutionImageError,
     LowResolutionWarning,
+    PlaceholderPhotoWarning,
     check_print_resolution,
     describe_finding,
+    is_placeholder_photo,
     probe_image,
 )
 from holiday_card.core.letter import LetterContent
@@ -216,6 +224,20 @@ def fill_photo_slots(card: Card, photos: Sequence[Path]) -> None:
     for element in elements:
         if element.slot in by_slot:
             element.source_path = by_slot[element.slot]
+
+
+def unfilled_photo_slots(card: Card) -> list[str]:
+    """Sorted, distinct slot names whose image is still the bundled placeholder.
+
+    Judged by the image's content, not by whether a photo was passed. An
+    element without a ``slot`` is the template author's own, so it never counts.
+    """
+    return sorted({
+        e.slot
+        for p in card.panels
+        for e in p.image_elements
+        if e.slot is not None and is_placeholder_photo(Path(e.source_path))
+    })
 
 
 class CardGenerator:
@@ -474,6 +496,10 @@ class CardGenerator:
         warning), below ``RECOMMENDED_PRINT_PPI`` emits a
         ``LowResolutionWarning`` via :mod:`warnings`.
 
+        A card whose photo slots still hold the bundled placeholder emits
+        one ``PlaceholderPhotoWarning`` per call naming them, for every
+        renderer and target (#195). It is still rendered.
+
         Returns the list of written paths, in panel-iteration order.
         Single-file mode returns a one-element list for uniform handling
         by callers.
@@ -489,6 +515,14 @@ class CardGenerator:
         check_ppi = (
             target.checks_print_resolution and renderer.file_extension == ".pdf"
         )
+        if unfilled := unfilled_photo_slots(card):
+            warnings.warn(
+                f"placeholder image still in photo slot(s): {', '.join(unfilled)}. "
+                f"Add your photos with -i/--image, repeated once per slot in order "
+                f"(photo, photo-2, …)",
+                PlaceholderPhotoWarning,
+                stacklevel=2,
+            )
         if target.layout == "imposition":
             return [self._generate_imposition(
                 card, output, target, fold_marks, renderer,
