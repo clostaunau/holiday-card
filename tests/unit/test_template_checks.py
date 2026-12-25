@@ -93,6 +93,41 @@ class TestBounds:
         _message(data).update(box_top=5.5, box_bottom=0)
         assert _check(data) == []
 
+    @pytest.mark.parametrize(
+        ("alignment", "x", "span"),
+        [("left", 2.5, "2.5 to 5.75"), ("center", 1.5, "-0.125 to 3.125"),
+         ("right", 3.0, "-0.25 to 3")],
+    )
+    def test_inside_text_width_past_the_panel_edge_is_a_problem(
+        self, alignment: str, x: float, span: str
+    ) -> None:
+        data = _classic_data()
+        _message(data).update(x=x, width=3.25, alignment=alignment)
+
+        [problem] = _check(data)
+
+        assert problem.path == "panels[inside_right].text_elements[message].width"
+        assert problem.message == (
+            f"text runs from {span} in across, outside the 4.25×5.5 in panel"
+        )
+
+    @pytest.mark.parametrize(
+        ("alignment", "x", "width"),
+        [("left", 1.0, 3.25), ("center", 2.125, 4.25), ("right", 3.25, 3.25)],
+    )
+    def test_inside_text_width_up_to_the_panel_edge_is_fine(
+        self, alignment: str, x: float, width: float
+    ) -> None:
+        data = _classic_data()
+        _message(data).update(x=x, width=width, alignment=alignment)
+        assert _check(data) == []
+
+    def test_width_of_rotated_inside_text_is_not_judged_unrotated(self) -> None:
+        # Turned 90 degrees, 3.25 in runs up the panel; the compiler checks its ink.
+        data = _classic_data()
+        _message(data).update(x=2.5, y=1.0, width=3.25, alignment="left", rotation=90)
+        assert _check(data) == []
+
     def test_circle_outside_panel_is_a_problem(self) -> None:
         data = _classic_data()
         _front(data)["shape_elements"] = [
