@@ -363,9 +363,19 @@ def test_rotated_text_shrinks_to_stay_on_the_panel() -> None:
     assert (runs[0].origin.x / 72, runs[0].origin.y / 72) == pytest.approx((3.8, 0.5))
 
 
-def test_rotated_text_that_leaves_the_panel_is_refused() -> None:
-    text = _text(_paragraph(4), x=3.5, y=5.0, rotation=45)
-    expected = r"note: at 9 pt it runs off the panel when rotated 45 degrees" + _ADVICE
+@pytest.mark.parametrize(
+    ("content", "x", "y", "rotation"),
+    [
+        (_paragraph(4), 3.5, 5.0, 45),
+        ("Hello", 0.5, 0.01, 10),  # moving it up would fit, but rotated text never moves
+    ],
+    ids=["too-long", "too-low"],
+)
+def test_rotated_text_that_leaves_the_panel_is_refused(
+    content: str, x: float, y: float, rotation: float
+) -> None:
+    text = _text(content, x=x, y=y, rotation=rotation)
+    expected = rf"note: at 9 pt it runs off the panel when rotated {rotation} degrees" + _ADVICE
     with pytest.raises(TextOverflowError, match=expected):
         _commands(text)
 
