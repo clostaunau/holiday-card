@@ -128,8 +128,8 @@ text_elements:
     alignment: center                # left (x is the left edge), center (x is the middle), right
     rotation: 0                      # degrees about the anchor
     overflow_strategy: shrink        # auto, shrink, wrap, truncate
-    min_font_size: 12
-    max_lines: 3                     # optional
+    min_font_size: 12                # smallest size before the text is refused
+    max_lines: 3                     # optional; a first try, never drops words
     z_index: 100
 ```
 
@@ -137,10 +137,10 @@ text_elements:
 text), and `--inside-message`, `--voice`, `--inside-message-md` and the
 letter flags fill the inside element with id `message`.
 
-**Text that has to fit.** Inside text, and any Markdown or letter, is
-fitted to a box or refused. The box is `width` wide and runs from
-`box_bottom` to `box_top`. An edge you leave out is 0.5 in inside the
-panel, or as far out as a line at your `y` needs. In this order:
+**Text that has to fit.** All text is fitted to a box or refused, except
+plain text with `overflow_strategy: truncate`. The box is `width` wide and
+runs from `box_bottom` to `box_top`. An edge you leave out is 0.5 in
+inside the panel, or as far out as a line at your `y` needs. In this order:
 
 1. Text that fits where the template puts it stays there.
 2. Otherwise it wraps to `width` and starts higher, just far enough for
@@ -150,17 +150,26 @@ panel, or as far out as a line at your `y` needs. In this order:
 4. Otherwise it is refused: `create`, `preview` and `validate` exit 2,
    name the element and the space, and write no file.
 
-Inside text ignores `max_lines`: the box is the limit. Plain inside text
-with `overflow_strategy: truncate` is not fitted and may end in "...".
-Rotated text is never moved, and has to stay on the panel instead of in
-the box. Other plain text on the front and back is not fitted yet.
+Cover text is plain text on the front or back, subtitles included. It
+follows the same order, with these differences:
 
-Keep `width` on the panel: long text wraps to the full `width`, even past
-the edge. `create` does not check this, but `validate` reports inside text
-whose `width` crosses the panel edge.
+- It stays where the template puts it only if it is also inside the
+  panel's left and right edges.
+- When it wraps, it also stops 0.25 in short of the panel edge, whatever
+  its `width`, and its lines are balanced to similar lengths.
+- It shrinks to your `min_font_size`, even below 9 pt.
 
-Set `box_top` and `box_bottom` when the panel that takes the message has
-art or a photo. The compiler does not look for them, so a long letter
+No text is limited by `max_lines`: when that would lose words, the text is
+laid out again without it. Only `overflow_strategy: truncate` prints an
+ellipsis ("..."). Rotated text is never moved, and has to stay on the
+panel instead of in the box.
+
+Keep the `width` of inside text on the panel: a long message wraps to the
+full `width`, even past the edge. `create` does not check this, but
+`validate` reports inside text whose `width` crosses the panel edge.
+
+Set `box_top` and `box_bottom` when a greeting or message sits near art, a
+photo or a subtitle. The compiler does not look for them, so long text
 prints over anything inside the box.
 
 ## Fonts
