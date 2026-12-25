@@ -324,3 +324,25 @@ def test_embedded_advances_match_reportlab_measurement(tmp_path: Path) -> None:
         width = sum(hmtx[cmap[ord(c)]][0] for c in run.text) * run.size_pt / upem
         expected = pdfmetrics.stringWidth(run.text, resolve_font_id(run.font_id), run.size_pt)
         assert width == pytest.approx(expected, rel=0.005), run.text
+
+
+@pytest.mark.parametrize(
+    ("text", "preserved"),
+    [(" March", True), ("in ", True), ("a  b", True), ("a b", False)],
+)
+def test_svg_preserves_edge_and_double_spaces(
+    text: str, preserved: bool, tmp_path: Path
+) -> None:
+    """SVG viewers drop edge spaces and collapse repeats by default (#198)."""
+    out = tmp_path / "spaces.svg"
+    commands = [
+        BeginPage(width=612, height=792),
+        DrawText(run=TextRun(text=text, origin=Point(x=72, y=72), font_id="Helvetica",
+                             size_pt=12, color=RGBA(r=0, g=0, b=0))),
+        EndPage(),
+    ]
+    SVGRenderer().render(commands, out)
+    [elem] = ET.parse(out).getroot().iter(f"{{{_SVG_NS}}}text")
+    assert elem.text == text
+    space = elem.get("{http://www.w3.org/XML/1998/namespace}space")
+    assert space == ("preserve" if preserved else None)
