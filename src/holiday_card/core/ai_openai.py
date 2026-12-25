@@ -27,7 +27,7 @@ from holiday_card.core.ai_assets import (
     size_is_allowed,
 )
 from holiday_card.core.ai_errors import ProviderError, ProviderErrorKind, parse_retry_after
-from holiday_card.core.ai_providers import AIDependencyError, AIProvider
+from holiday_card.core.ai_providers import AI_EXTRA_INSTALL, AIDependencyError, AIProvider
 
 __all__ = ["OpenAIImageClient", "make_openai_client", "OPENAI_TIMEOUT_S"]
 
@@ -202,7 +202,7 @@ def make_openai_client(*, api_key: str, model: str) -> OpenAIImageClient:
         from openai import OpenAI
     except ImportError as e:
         raise AIDependencyError(
-            "the AI extra is not installed. Run `pip install holiday-card[ai]`."
+            f"the AI extra is not installed. Run `{AI_EXTRA_INSTALL}`."
         ) from e
     # A pinned host (the env's OPENAI_BASE_URL is ignored) and no retries:
     # an image generation is billed and not idempotent.

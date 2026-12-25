@@ -32,6 +32,7 @@ __all__ = [
     "AIProvider",
     "ProviderInfo",
     "PROVIDERS",
+    "AI_EXTRA_INSTALL",
     "AIDependencyError",
     "UnknownModelError",
     "known_models",
@@ -49,6 +50,12 @@ __all__ = [
     "list_models",
     "model_listing_payload",
 ]
+
+# Not on PyPI (N1, #193), so the extra installs from git; --force replaces a base install.
+AI_EXTRA_INSTALL: str = (
+    "pipx install --force "
+    '"holiday-card[ai] @ git+https://github.com/clostaunau/holiday-card.git"'
+)
 
 
 class AIProvider(StrEnum):
@@ -245,7 +252,7 @@ def make_image_client(provider: AIProvider, model: str | None = None) -> ImageCl
     if not api_key:
         match provider:
             case AIProvider.OPENAI:
-                needs = "an API key (and `pip install holiday-card[ai]`)"
+                needs = f"an API key (and `{AI_EXTRA_INSTALL}`)"
             case AIProvider.OPENROUTER:
                 needs = "an API key; no install extra is needed"  # O4
             case _:
