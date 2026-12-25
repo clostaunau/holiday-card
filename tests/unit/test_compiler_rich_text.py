@@ -112,6 +112,24 @@ def test_overlong_mixed_word_sits_alone_on_its_line() -> None:
     assert _joined(_lines("a un*believ*able b", width=0.4)) == ["a", "unbelievable", "b"]
 
 
+@pytest.mark.parametrize("markdown", ["unbelievable b", "un*believ*able b"])
+def test_overlong_first_word_starts_on_the_first_baseline(markdown: str) -> None:
+    lines = _lines(markdown, width=0.4)
+    assert _joined(lines) == ["unbelievable", "b"]
+    assert lines[0][0].origin.y == inches_to_points(2.75)
+
+
+@pytest.mark.parametrize(
+    ("markdown", "expected"),
+    [
+        ("of everything", ["of everything"]),  # 68.7 pt: fits in 72
+        ("of **everything**", ["of", "everything"]),  # 74.0 pt: does not
+    ],
+)
+def test_wrap_measures_each_piece_in_its_own_font(markdown: str, expected: list[str]) -> None:
+    assert _joined(_lines(markdown, width=1.0)) == expected
+
+
 @pytest.mark.parametrize("markdown", ["Merry Christmas", "**Merry Christmas**"])
 @pytest.mark.parametrize("alignment", _ALIGNMENTS)
 def test_single_run_line_keeps_alignment_and_anchor(alignment: str, markdown: str) -> None:
