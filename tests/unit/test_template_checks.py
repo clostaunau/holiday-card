@@ -122,6 +122,12 @@ class TestBounds:
         _message(data).update(x=x, width=width, alignment=alignment)
         assert _check(data) == []
 
+    def test_width_of_front_text_is_not_checked_yet(self) -> None:
+        # Covers are #200: change this test when it lands.
+        data = _classic_data()
+        _greeting(data).update(x=2.5, width=3.25, alignment="left")
+        assert _check(data) == []
+
     def test_width_of_rotated_inside_text_is_not_judged_unrotated(self) -> None:
         # Turned 90 degrees, 3.25 in runs up the panel; the compiler checks its ink.
         data = _classic_data()
