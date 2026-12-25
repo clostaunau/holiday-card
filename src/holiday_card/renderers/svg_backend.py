@@ -561,6 +561,9 @@ class SVGRenderer:
             attrib["fill-opacity"] = _fmt(run.color.a)
         if cmd.opacity != 1.0:
             attrib["opacity"] = _fmt(cmd.opacity)
+        # SVG drops edge spaces and collapses repeats; PDF and PNG keep them.
+        if run.text != run.text.strip(" ") or "  " in run.text:
+            attrib["xml:space"] = "preserve"
         text_elem = ET.Element("text", attrib=attrib)
         text_elem.text = run.text
         self._stack[-1].append(text_elem)

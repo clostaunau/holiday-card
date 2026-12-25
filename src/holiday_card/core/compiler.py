@@ -1631,9 +1631,15 @@ def _compile_rich_text(
     """Lay out a ``RichTextContent`` block into ``DrawText`` commands.
 
     Walks paragraphs → hard lines → wrapped lines → styled segments,
-    emitting one ``DrawText`` per styled segment with an x-offset
-    that places it after the previous segment on the same wrapped
-    line. Bold runs use the bold font_id (``font_id_for_run``).
+    emitting one ``DrawText`` per styled segment. Bold runs use the
+    bold font_id (``font_id_for_run``).
+
+    ``text.alignment`` applies to the whole line, never to its
+    segments. A line in one style keeps the element's ``align`` and
+    anchor. A line of several segments is emitted as ``align="left"``
+    runs laid end to end: with ``W`` the summed segment widths, the
+    first starts at the anchor (left), ``W / 2`` before it (center)
+    or ``W`` before it (right).
 
     Wrapping is greedy by word against ``text.width``. Hard line
     breaks (single newlines in the source) split inside paragraphs;
@@ -1667,29 +1673,36 @@ def _compile_rich_text(
                 hard_line, max_width_pt, font_family, font_size, measurer,
             )
             for wrapped in wrapped_lines:
-                # Emit one DrawText per styled segment on this line,
-                # x-offset by the cumulative width of preceding segments.
+                font_ids = [
+                    font_id_for_run(font_family, bold=run.bold, italic=run.italic)
+                    for run in wrapped
+                ]
+                widths = [
+                    measurer.string_width(run.text, font_id, font_size)
+                    for run, font_id in zip(wrapped, font_ids, strict=True)
+                ]
+                start_x, run_align = abs_x, align
+                if len(wrapped) > 1:
+                    run_align = "left"
+                    if align == "center":
+                        start_x -= sum(widths) / 2
+                    elif align == "right":
+                        start_x -= sum(widths)
                 offset = 0.0
-                for run in wrapped:
-                    font_id = font_id_for_run(
-                        font_family, bold=run.bold, italic=run.italic,
-                    )
-                    seg_width = measurer.string_width(
-                        run.text, font_id, font_size,
-                    )
+                for run, font_id, width in zip(wrapped, font_ids, widths, strict=True):
                     commands.append(
                         DrawText(
                             run=TextRun(
                                 text=run.text,
-                                origin=Point(x=abs_x + offset, y=cursor_y),
+                                origin=Point(x=start_x + offset, y=cursor_y),
                                 font_id=font_id,
                                 size_pt=float(font_size),
                                 color=color,
-                                align=align,  # type: ignore[arg-type]
+                                align=run_align,  # type: ignore[arg-type]
                             ),
                         )
                     )
-                    offset += seg_width
+                    offset += width
                 cursor_y -= line_height
     return commands
 
@@ -1703,70 +1716,72 @@ def _wrap_styled_runs(
 ) -> list[list]:
     """Greedy word-wrap a sequence of styled runs into lines.
 
-    Each input run carries its own ``bold`` flag; the wrapping
-    measures each word in its own font (regular vs bold) so the
-    wrap point is correct even when a long bold span shoves text
-    onto the next line.
+    A *word* is everything between two spaces in the source, across
+    style changes: ``*March*.`` and ``un*believ*able`` are one word
+    each, made of several styled pieces. Lines break only between
+    words, and each piece is measured in its own font. A word wider
+    than the line sits alone on its line and overflows.
 
-    Output is a list of lines; each line is a list of styled runs
-    (the input runs may be split further if a single word starts a
-    new line). Empty lines are filtered.
+    Spaces come only from the source. The space before a word opens
+    that word's first piece (and is measured in its font); it is
+    dropped when the word starts a new line after a wrap. Repeated
+    spaces collapse to one. Only ``" "`` separates words, so a tab or
+    a non-breaking space stays inside its word.
+
+    Output is a list of lines; each line is a list of styled runs,
+    with neighbouring pieces in the same style merged. Empty lines
+    are filtered. With an infinite ``max_width_pt`` the source runs
+    come back unchanged as one line.
     """
     from holiday_card.core.markdown import StyledRun, font_id_for_run
 
     if max_width_pt == float("inf"):
         return [runs]  # unconstrained — emit as one line
 
-    lines: list[list] = []
-    current_line: list = []
-    current_width = 0.0
-
-    for run in runs:
-        font_id = font_id_for_run(
-            font_family, bold=run.bold, italic=run.italic,
-        )
-        # Split on whitespace but keep visible spacing — reassemble
-        # with a space between words.
-        words = run.text.split(" ")
-        # Track whether we're at a "word boundary" inside the run
-        # (the first word doesn't need a leading space; subsequent
-        # words do, IF there's already content on the current line).
-        for i, word in enumerate(words):
-            if word == "":
-                continue  # collapsed multi-space; skip
-            # Build the candidate text including the inter-word space
-            # if this isn't the very first thing on the line.
-            needs_leading_space = bool(current_line) or i > 0
-            candidate = (" " + word) if needs_leading_space else word
-            candidate_width = measurer.string_width(candidate, font_id, font_size)
-
-            if current_width + candidate_width > max_width_pt and current_line:
-                # Wrap: flush the current line and start a new one
-                # with this word at column 0.
-                lines.append(current_line)
-                current_line = []
-                current_width = 0.0
-                candidate = word
-                candidate_width = measurer.string_width(candidate, font_id, font_size)
-
-            # Append: merge with the previous run if same style, else
-            # start a new styled segment on this line.
-            same_style = (
-                current_line
-                and current_line[-1].bold == run.bold
-                and current_line[-1].italic == run.italic
+    def width_of(pieces: list[StyledRun]) -> float:
+        return sum(
+            measurer.string_width(
+                piece.text,
+                font_id_for_run(font_family, bold=piece.bold, italic=piece.italic),
+                font_size,
             )
-            if same_style:
-                merged = StyledRun(
-                    text=current_line[-1].text + candidate,
-                    bold=run.bold, italic=run.italic,
-                )
-                current_line[-1] = merged
+            for piece in pieces
+        )
+
+    # Words as (has a space before it, styled pieces without that space).
+    words: list[tuple[bool, list[StyledRun]]] = []
+    word_open = space_before = False
+    for run in runs:
+        for i, chunk in enumerate(run.text.split(" ")):
+            if i > 0:  # crossed a space: the current word ends here
+                word_open, space_before = False, True
+            if not chunk:
+                continue
+            if not word_open:
+                words.append((space_before, []))
+                word_open, space_before = True, False
+            words[-1][1].append(run.model_copy(update={"text": chunk}))
+
+    lines: list[list[StyledRun]] = []
+    current_line: list[StyledRun] = []
+    current_width = 0.0
+    for has_space, word in words:
+        pieces = word
+        if has_space:
+            first = word[0].model_copy(update={"text": " " + word[0].text})
+            pieces = [first, *word[1:]]
+        width = width_of(pieces)
+        if current_line and current_width + width > max_width_pt:
+            lines.append(current_line)
+            current_line, current_width = [], 0.0
+            pieces, width = word, width_of(word)
+        current_width += width
+        for piece in pieces:
+            last = current_line[-1] if current_line else None
+            if last and (last.bold, last.italic) == (piece.bold, piece.italic):
+                current_line[-1] = last.model_copy(update={"text": last.text + piece.text})
             else:
-                current_line.append(StyledRun(
-                    text=candidate, bold=run.bold, italic=run.italic,
-                ))
-            current_width += candidate_width
+                current_line.append(piece)
 
     if current_line:
         lines.append(current_line)
