@@ -240,12 +240,17 @@ class TestShippedTemplatesPrintResolution:
             ]
         assert check_print_resolution(commands) == []
 
-    def test_placeholder_photo_card_writes_pdf_without_warnings(self, tmp_path: Path) -> None:
+    def test_placeholder_photo_card_writes_pdf_without_other_warnings(
+        self, tmp_path: Path,
+    ) -> None:
         import warnings
+
+        from holiday_card.core.images import PlaceholderPhotoWarning
 
         generator = CardGenerator()
         card = generator.create_card(template_id="christmas-photo-ornament")
         with warnings.catch_warnings():
             warnings.simplefilter("error")
+            warnings.simplefilter("ignore", PlaceholderPhotoWarning)
             (out,) = generator.generate(card, tmp_path / "c.pdf")
         assert out.exists()

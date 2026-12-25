@@ -374,12 +374,6 @@ class TestPrintResolutionGate:
         assert result.exit_code == 0, result.output + result.stderr
         assert "sample_photo.jpg is 128 PPI" in result.stderr
 
-    def test_placeholder_pdf_has_empty_stderr(self, tmp_path: Path) -> None:
-        out = tmp_path / "card.pdf"
-        result = self._invoke("christmas-family-photo", "-o", str(out))
-        assert result.exit_code == 0, result.output + result.stderr
-        assert result.stderr == ""
-
     def test_generator_raises_before_writing(self, tmp_path: Path) -> None:
         from holiday_card.core.generators import CardGenerator
         from holiday_card.core.images import LowResolutionImageError
@@ -418,3 +412,118 @@ def test_every_current_target_is_a_print_target() -> None:
     from holiday_card.core.export_targets import REGISTRY
 
     assert all(t.checks_print_resolution for t in REGISTRY.values())
+
+
+class TestPlaceholderWarning:
+    """#195 (N2): ``create`` warns while a slot still holds the bundled
+    placeholder, and still writes the file and exits 0."""
+
+    @staticmethod
+    def _expected(slots: str) -> str:
+        return (
+            f"Warning: placeholder image still in photo slot(s): {slots}. "
+            "Add your photos with -i/--image, repeated once per slot in order "
+            "(photo, photo-2, …)"
+        )
+
+    @staticmethod
+    def _jpg(path: Path, px: int = 1200) -> Path:
+        Image.new("RGB", (px, px), (220, 0, 0)).save(path, quality=90)
+        return path
+
+    @staticmethod
+    def _invoke(*args: str):  # type: ignore[no-untyped-def]
+        from typer.testing import CliRunner
+
+        from holiday_card.cli.commands import app
+
+        return CliRunner().invoke(app, list(args))
+
+    @staticmethod
+    def _warnings(stderr: str) -> list[str]:
+        return [ln for ln in stderr.splitlines() if ln.startswith("Warning:")]
+
+    @pytest.mark.parametrize(
+        ("name", "options", "files"),
+        [
+            ("c.pdf", [], 1),
+            ("c.svg", [], 1),
+            ("moo", ["--export-for", "moo-a6"], 4),
+            ("panels", ["--export-for", "per-panel-pdf"], 4),
+            ("moosvg", ["--export-for", "moo-a6", "--format", "svg"], 4),
+        ],
+        ids=["pdf", "svg", "moo-a6", "per-panel-pdf", "moo-a6-svg"],
+    )
+    def test_create_warns_once(
+        self, tmp_path: Path, name: str, options: list[str], files: int,
+    ) -> None:
+        out = tmp_path / name
+        result = self._invoke("create", "christmas-photo-ornament", "-o", str(out), *options)
+        assert result.exit_code == 0, result.output + result.stderr
+        written = [out] if out.is_file() else list(out.iterdir())
+        assert len(written) == files
+        assert self._warnings(result.stderr) == [
+            self._expected("photo, photo-2, photo-3, photo-4, photo-5")
+        ]
+
+    def test_partial_fill_names_only_unfilled_slots(self, tmp_path: Path) -> None:
+        photo = str(self._jpg(tmp_path / "me.jpg"))
+        result = self._invoke(
+            "create", "christmas-photo-ornament", "-i", photo, "-i", photo,
+            "-o", str(tmp_path / "c.pdf"),
+        )
+        assert result.exit_code == 0, result.output + result.stderr
+        assert self._warnings(result.stderr) == [self._expected("photo-3, photo-4, photo-5")]
+
+    def test_copied_placeholder_passed_with_i_still_warns(self, tmp_path: Path) -> None:
+        import shutil
+
+        from holiday_card.core.data_paths import data_path
+
+        renamed = tmp_path / "renamed.jpg"
+        shutil.copy(data_path("templates") / "christmas" / "placeholder-photo.jpg", renamed)
+        result = self._invoke(
+            "create", "christmas-family-photo", "-i", str(renamed),
+            "-o", str(tmp_path / "c.pdf"),
+        )
+        assert result.exit_code == 0, result.output + result.stderr
+        assert result.stderr == self._expected("photo") + "\n"
+
+    def test_filled_card_has_empty_stderr(self, tmp_path: Path) -> None:
+        # Named like the placeholder: only the bytes count.
+        photo = self._jpg(tmp_path / "placeholder-photo.jpg")
+        result = self._invoke(
+            "create", "christmas-family-photo", "-i", str(photo),
+            "-o", str(tmp_path / "c.pdf"),
+        )
+        assert result.exit_code == 0, result.output + result.stderr
+        assert result.stderr == ""
+
+    def test_preview_does_not_warn(self, tmp_path: Path) -> None:
+        import warnings
+
+        from holiday_card.core.images import PlaceholderPhotoWarning
+
+        out = tmp_path / "p.png"
+        # As an error: pytest captures a warning before it reaches stderr, so
+        # an empty stderr would prove nothing.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", PlaceholderPhotoWarning)
+            result = self._invoke(
+                "preview", "christmas-family-photo", "--no-open", "-o", str(out),
+            )
+        assert result.exit_code == 0, result.output + result.stderr
+        assert out.exists()
+
+    def test_low_res_and_placeholder_warnings_both_show(self, tmp_path: Path) -> None:
+        photo = self._jpg(tmp_path / "me-700.jpg", 700)
+        result = self._invoke(
+            "create", "christmas-photo-ornament", "-i", str(photo),
+            "-o", str(tmp_path / "c.pdf"),
+        )
+        assert result.exit_code == 0, result.output + result.stderr
+        lines = self._warnings(result.stderr)
+        assert len(lines) == 2, lines
+        (ppi,) = [ln for ln in lines if "PPI" in ln]
+        assert ppi.startswith("Warning: me-700.jpg is 219 PPI at its placed size")
+        assert self._expected("photo-2, photo-3, photo-4, photo-5") in lines

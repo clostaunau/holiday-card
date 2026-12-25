@@ -141,3 +141,44 @@ class TestProbeImage:
         Image.new("1", (15_000, 15_000)).save(bomb)
         with pytest.raises(ImageSourceError, match="bomb.png"):
             probe_image(bomb)
+
+
+class TestPlaceholderPhoto:
+    """#195: the bundled placeholder is recognised by content, never by name."""
+
+    @staticmethod
+    def _bundled() -> list[Path]:
+        from holiday_card.core.data_paths import data_path
+
+        return sorted(data_path("templates").rglob("placeholder-photo.jpg"))
+
+    def test_every_bundled_placeholder_is_recognised(self) -> None:
+        from holiday_card.core.images import is_placeholder_photo
+
+        bundled = self._bundled()
+        assert bundled, "no placeholder-photo.jpg found under data/templates"
+        unknown = [str(p) for p in bundled if not is_placeholder_photo(p)]
+        assert unknown == [], (
+            "placeholder-photo.jpg was regenerated: add its SHA-256 to "
+            "PLACEHOLDER_PHOTO_SHA256 in core/images.py (and keep the old digests)"
+        )
+
+    def test_renamed_copy_is_recognised(self, tmp_path: Path) -> None:
+        from holiday_card.core.images import is_placeholder_photo
+
+        copy = tmp_path / "grandma.png"
+        shutil.copy(self._bundled()[0], copy)
+        assert is_placeholder_photo(copy) is True
+
+    def test_user_photo_named_like_the_placeholder_is_not(self, tmp_path: Path) -> None:
+        from holiday_card.core.images import is_placeholder_photo
+
+        photo = tmp_path / "placeholder-photo.jpg"
+        Image.new("RGB", (1200, 1200), (220, 0, 0)).save(photo)
+        assert is_placeholder_photo(photo) is False
+
+    def test_unreadable_path_is_not_a_placeholder(self, tmp_path: Path) -> None:
+        from holiday_card.core.images import is_placeholder_photo
+
+        assert is_placeholder_photo(tmp_path / "missing.jpg") is False
+        assert is_placeholder_photo(tmp_path) is False
