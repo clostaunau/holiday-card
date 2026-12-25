@@ -496,8 +496,8 @@ def test_rotated_cover_that_fits_does_not_move() -> None:
 
 
 def test_rotated_cover_is_laid_out_again_in_place_and_unbalanced() -> None:
-    # One line at 14 pt runs off the top; the room beside x limits the lines.
-    content = "Merry Christmas to every one of you and yours from all of us here"
+    # The first 4 in line runs off the top; the room beside x limits it to 3 in.
+    content = "Merry Christmas to every one of you and all of us here"
     text = _text(content, x=1.0, y=2.0, width=4.0, rotation=90)
     runs = _runs(text, "front")
     assert [run.text for run in runs] == wrap_text(
