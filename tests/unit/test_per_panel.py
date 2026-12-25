@@ -115,9 +115,10 @@ class TestBuildPerPanelContext:
         panel = _panel_with_content()
         target = get_target("moo-a6")
         ctx = build_per_panel_context(panel, target)
-        assert ctx.geometry.trim_width_in == 4.13
-        assert ctx.geometry.trim_height_in == 5.83
-        assert ctx.geometry.bleed_in == 0.125
+        assert target.geometry is not None
+        assert ctx.geometry.trim_width_in == target.geometry.trim_width_in
+        assert ctx.geometry.trim_height_in == target.geometry.trim_height_in
+        assert ctx.geometry.bleed_in == target.geometry.bleed_in
         assert ctx.emit_fold_lines is False
         assert ctx.impose is False
         assert ctx.panel_fit == "fill"

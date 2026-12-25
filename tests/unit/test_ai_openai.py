@@ -29,6 +29,7 @@ from holiday_card.core.ai_assets import (
 from holiday_card.core.ai_errors import ProviderError
 from holiday_card.core.ai_openai import OpenAIImageClient, make_openai_client
 from holiday_card.core.ai_providers import AIProvider
+from holiday_card.utils.measurements import PageGeometry
 
 
 def _png_b64() -> str:
@@ -85,11 +86,12 @@ def test_moo_a6_size_sent_is_allowed_for_the_model(
 ) -> None:
     fake = _fake_openai()
     client = OpenAIImageClient(fake, model=model)
+    geom = PageGeometry.moo_a6()
     req = build_ai_request(
         prompt="pine bough",
-        trim_width_in=4.13,
-        trim_height_in=5.83,
-        bleed_in=0.125,
+        trim_width_in=geom.trim_width_in,
+        trim_height_in=geom.trim_height_in,
+        bleed_in=geom.bleed_in,
         reference_path=str(reference) if use_reference else None,
         provider=client.provider,
         model=client.model,

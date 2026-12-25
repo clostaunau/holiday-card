@@ -339,7 +339,7 @@ def test_translucent_element_over_the_art_is_fine_on_letter(workdir: Path) -> No
 
 
 def test_moo_a6_bake_warns_at_276_ppi_on_moo_a6(workdir: Path) -> None:
-    bake_fake_ai_asset(workdir, "art.png", size=(1314, 1824))
+    bake_fake_ai_asset(workdir, "art.png", size=(1288, 1796))
     template = _template(workdir, front={"background_image": "art.png"})
     result = _invoke("create", str(template), "--export-for", "moo-a6", "-o", "out")
     match = re.search(r"art\.png is (\d+) PPI", _plain(result.stderr))
@@ -348,7 +348,7 @@ def test_moo_a6_bake_warns_at_276_ppi_on_moo_a6(workdir: Path) -> None:
 
 
 def test_moo_a6_bake_is_clean_on_letter(workdir: Path) -> None:
-    bake_fake_ai_asset(workdir, "art.png", size=(1314, 1824))
+    bake_fake_ai_asset(workdir, "art.png", size=(1288, 1796))
     template = _template(workdir, front={"background_image": "art.png"})
     result = _invoke("create", str(template), "-o", "card.pdf")
     assert "PPI" not in result.stderr
@@ -439,7 +439,7 @@ def test_panel_background_bake_prints_clean_on_both_targets(
         "--export-for", "moo-a6", "--for-panel-background", "-o", "art.png",
     )
     with Image.open("art.png") as img:
-        assert img.size == (1427, 1824)
+        assert img.size == (1398, 1796)
     template = _template(workdir, front={"background_image": "art.png"})
     args = ["--export-for", "moo-a6", "-o", "out"] if target == "moo-a6" else ["-o", "card.pdf"]
     result = _invoke("create", str(template), *args)

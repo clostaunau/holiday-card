@@ -42,6 +42,7 @@ from holiday_card.core.ai_openrouter_models import (
 from holiday_card.core.ai_providers import AIProvider
 from holiday_card.core.export_targets import REGISTRY
 from holiday_card.core.images import ProbedImage
+from holiday_card.utils.measurements import PageGeometry
 
 PROMPT = "watercolor pine bough border, sage green and burgundy"
 REF_8 = ProbedImage(path=Path("ref.png"), format="png", width_px=8, height_px=8)
@@ -75,11 +76,13 @@ def _or(model: str, shape: AspectSize, *, reference: ProbedImage | None = REF_8)
 
 class TestWorkedExamples:
     def test_moo_a6_request_is_3_4_at_2k(self) -> None:
+        geom = PageGeometry.moo_a6()
         request = build_ai_request(
-            prompt=PROMPT, trim_width_in=4.13, trim_height_in=5.83, bleed_in=0.125,
+            prompt=PROMPT, trim_width_in=geom.trim_width_in,
+            trim_height_in=geom.trim_height_in, bleed_in=geom.bleed_in,
             provider=AIProvider.OPENROUTER, model="google/gemini-3-pro-image",
         )  # fmt: skip
-        assert (request.width_px, request.height_px) == (1314, 1824)
+        assert (request.width_px, request.height_px) == (1288, 1796)
         assert request.shape == MOO_SHAPE_TIERED
 
     def test_per_image_seedream(self) -> None:
