@@ -6,8 +6,11 @@ proper bleed, embedded fonts, distinct PDF box declarations, and
 per-target POD output. One source of truth, version-controlled,
 CI-rendered, reproducibly built.
 
+Browse all the templates in the
+[gallery](https://clostaunau.github.io/holiday-card/).
+
 ```bash
-pipx install holiday-card
+pipx install "git+https://github.com/clostaunau/holiday-card.git"
 holiday-card create christmas-classic --voice warm --seed 42
 ```
 
@@ -30,23 +33,35 @@ This project is the third option:
 * **Templates are YAML** — diff-reviewable, fork-able, schema-validated
 * **Output is rendered** — PDF for print, SVG for the web, PNG for preview, all from the same compiler
 * **Bleed and trim are first-class** — the output PDF declares
-  distinct `/MediaBox`, `/TrimBox`, `/BleedBox`, `/ArtBox`; passes
-  POD preflight on first upload
+  distinct `/MediaBox`, `/TrimBox`, `/BleedBox`, `/ArtBox`
 * **PDF/X-1a:2003 CMYK on demand** — `--export-for moo-a6` emits
   DeviceCMYK PDFs with embedded GRACoL2013 ICC profile, XMP metadata,
-  and PDF/X-1a:2003 conformance; ready to drop into MOO's ingester
+  and PDF/X-1a:2003 conformance, checked in CI by this repo's own
+  PDF/X-1a preflight. MOO has not confirmed these files.
 * **Curated typography ships with the project** — six SIL OFL fonts
-  (Cormorant, Playfair, Lato, Inter, Caveat, Comfortaa), embedded in
-  every PDF
+  (Cormorant, Playfair, Lato, Inter, Caveat, Comfortaa); each PDF
+  embeds the fonts its card uses
 * **Voiced greetings ship with the project** — 300+ hand-tagged
   sentiments across 5 voices and 9 occasions (5 celebratory +
   4 sympathy-class), picked via `--voice`
 
 ## Install
 
+You need git and Python 3.11 or newer. Nothing is published to PyPI or
+tagged yet, so this installs the current `main`:
+
 ```bash
-pipx install holiday-card        # the canonical install
-# or, for development (installs the exact locked versions from uv.lock):
+pipx install "git+https://github.com/clostaunau/holiday-card.git"
+```
+
+pipx uses its own default Python. If that is older than 3.11, the install
+fails; name a newer one that you have, for example
+`pipx install --python python3.12 "git+https://github.com/clostaunau/holiday-card.git"`.
+
+For development, in a clone of the repo:
+
+```bash
+# installs the exact locked versions from uv.lock:
 uv sync --extra dev
 # plain pip still works, but resolves unpinned latest versions:
 pip install -e ".[dev]"
@@ -90,7 +105,7 @@ holiday-card create birthday-balloons --inside-message-md letter.md
 | **Templates** | 21 ship-quality templates across Christmas (11, incl. 1 family photo), Birthday (2, incl. 1 photo), Hanukkah, Mother's Day (2, incl. 1 photo), Generic, and 4 sympathy-class (sympathy, condolence, miscarriage, pet loss) — all compile cleanly |
 | **Voices** | warm, witty, spare, devotional, irreverent — pick via `--voice` |
 | **Sentiments** | 303 hand-tagged copy lines across 9 occasions × up-to-5 voices × 2 roles. Sympathy-class occasions ship a curated voice subset ("absent rather than wrong" — witty + irreverent never appear for grief contexts) |
-| **Fonts** | 6 curated SIL OFL families (Cormorant Garamond, Playfair Display, Lato, Inter, Caveat, Comfortaa) embedded in every PDF, and as glyph subsets in every SVG |
+| **Fonts** | 6 curated SIL OFL families (Cormorant Garamond, Playfair Display, Lato, Inter, Caveat, Comfortaa); a PDF embeds the fonts its card uses, an SVG embeds them as glyph subsets |
 | **Photo cards** | `ImageElement` + circle / rectangle / ellipse / star clip masks; render a portrait into a styled frame |
 | **POD targets** | `letter` (single imposed 8.5×11 sheet for home printing, no bleed), `per-panel-pdf` (native trim per panel + 0.125" bleed), `moo-a6` (A6 + 0.125" bleed, art scaled to fill the trim and cropped — `--panel-fit letterbox` to fit it whole — + DeviceCMYK PDF/X-1a:2003 + GRACoL2013 ICC) |
 | **Output formats** | PDF (default), SVG (self-contained: fonts are embedded as glyph subsets, photos as data URIs, so it renders the same on any machine) from `create`; PNG from `preview` (`create --format png` is refused) |
@@ -100,7 +115,7 @@ holiday-card create birthday-balloons --inside-message-md letter.md
 
 Templates, themes, sentiments, fonts, and the GRACoL2013 ICC profile
 ship **inside the package** under `src/holiday_card/data/` (installed as
-`holiday_card/data/`), so a plain `pipx install holiday-card` works from
+`holiday_card/data/`), so an installed `holiday-card` works from
 any directory. Two catalogs can be swapped out with an environment
 variable, which **replaces** the bundled directory (it does not merge
 with it):
@@ -292,8 +307,8 @@ ignores the lock and tests the newest release of everything, so
 upstream breakage shows up there rather than in feature PRs.
 
 CI runs all three gates on every push across Python 3.11/3.12/3.13 ×
-Ubuntu/macOS, plus a smoke job that renders one template per occasion.
-All gates are blocking.
+Ubuntu/macOS, plus a smoke job that renders cards for four occasions
+(Christmas, birthday, Hanukkah and generic). All gates are blocking.
 
 A second workflow (`.github/workflows/render-cards.yml`) renders PNG
 previews of templates affected by every PR and posts them as a sticky
@@ -311,10 +326,11 @@ of the panel review.
 AI imagery is an **authoring-time** step that bakes one image to disk —
 it never runs inside the render pipeline, so your cards stay
 reproducible (commit the PNG + its `.license.yaml` sidecar to git).
-Install the extra and set a key:
+Install the extra and set a key (`--force` replaces an existing install;
+see [Install](#install) for the Python version pipx needs):
 
 ```bash
-pip install holiday-card[ai]
+pipx install --force "holiday-card[ai] @ git+https://github.com/clostaunau/holiday-card.git"
 export OPENAI_API_KEY=sk-...
 
 holiday-card ai-asset generate \
@@ -466,16 +482,46 @@ Guardrails that ship on by default (see
 
 ## Roadmap
 
+### Open work
+
+This is the only list of open work. Where a line links to an issue, check
+the issue for its status.
+
+* `**bold**` in Cormorant and Playfair Display prints at regular weight in
+  PDF ([#194](https://github.com/clostaunau/holiday-card/issues/194))
+* An unfilled photo slot prints its grey placeholder with no warning
+  ([#195](https://github.com/clostaunau/holiday-card/issues/195))
+* The `moo-a6` bleed needs a dated source
+  ([#196](https://github.com/clostaunau/holiday-card/issues/196))
+* Characters the font lacks print as boxes
+  ([#197](https://github.com/clostaunau/holiday-card/issues/197))
+* Centred and right-aligned lines with mixed styles are laid out wrongly
+  ([#198](https://github.com/clostaunau/holiday-card/issues/198))
+* Long letters can lose text: they should fit or be refused
+  ([#199](https://github.com/clostaunau/holiday-card/issues/199))
+* Long cover lines can be cut short: they should fit or be refused
+  ([#200](https://github.com/clostaunau/holiday-card/issues/200))
+* Six Christmas templates still use the default sans font:
+  `christmas-festive-stripes`, `christmas-holiday-masterpiece`,
+  `christmas-holly-wreath`, `christmas-metallic-ornaments`,
+  `christmas-photo-ornament` and `christmas-winter-sky`
+* Repair template layouts where text and art collide
+* After that repair: a small illustrator pilot, a few motifs in one or two
+  templates, before deciding on a larger commission
+* Publish to PyPI (deferred)
+
+### Shipped
+
 The project's direction is informed by an industry-panel review (six
 critics across design, copy, prepress, retail merchandising, POD, and
-DIY craft). Read `docs/industry-review/` for the consensus and per-
-critic breakdowns. Recent work targets the panel's "1-month" and
-"1-quarter" recommendations:
+DIY craft). Read `docs/industry-review/` for the consensus and
+per-critic breakdowns; the Agreement and Leapfrog labels below come from
+it.
 
 * ✅ Bleed support + `Sheet/Trim/Bleed/Safe` abstraction (Agreement 2)
 * ✅ `--export-for` per-panel POD output (Leapfrog 1, slice 1)
 * ✅ Sentiment library + `--voice` (Leapfrog 2, slice 1)
-* ✅ Curated fonts shipped + every template migrated (Leapfrog 2, slices 2 + 3)
+* ✅ Curated fonts shipped; 15 of 21 templates use them (Leapfrog 2, slices 2 + 3)
 * ✅ `--with-fold-marks` gate, README persona rewrite, etc. (panel cleanups)
 * ✅ Markdown mode for inside panel (`--inside-message-md`) (Leapfrog 4, slice 1)
 * ✅ GitHub Action: render-on-PR with sticky comment (Leapfrog 4, slice 2)
@@ -486,16 +532,13 @@ critic breakdowns. Recent work targets the panel's "1-month" and
 * ✅ SVG path support — unblocks holly-wreath + holiday-masterpiece
 * ✅ Template-gallery microsite (Leapfrog 5) — static page per template with a copy-paste CLI command builder; deployed to GitHub Pages
 * ✅ 3 new photo-card templates — `christmas-family-photo` (rectangle clip + Inter/Lato), `mothers-day-photo` (ellipse clip + Playfair/Caveat cameo), `birthday-photo` (circle clip + Comfortaa/Caveat). **All shipped templates compile cleanly.**
-* ✅ Visual-regression perceptual-hash gate across every shipped template (auto-discovered, so new templates need a baseline before merge)
+* ✅ Per-panel visual-regression gate at 144 DPI on PNG and PDF, across every shipped template (auto-discovered, so new templates need a baseline before merge)
 * ✅ PNG backend true alpha-blending — semi-transparent shapes now compose over panel backgrounds correctly (was an RGB-canvas alpha-drop bug)
 * ✅ Sympathy-class occasion taxonomy: 4 new occasions (sympathy / condolence / miscarriage / pet_loss), 4 restrained templates, 20 hand-curated sentiment files with explicit voice gating (witty + irreverent never ship for grief contexts; devotional limited to adult-loss). Completes the panel's L2 prerequisite for the L3 hard-rails (consensus-ai-feature.md:109)
 * ✅ Microsite Celebrations / Sympathy category split — sympathy cards no longer interleaved with cake-and-balloons cards
-* ⏳ Illustrator commission: ~30 hand-drawn SVG path assets (Leapfrog 2 final slice — needs a human)
 * ✅ Italic Markdown — `*x*` / `_x_` / `***bold-italic***` parse and thread through the compiler to italic font_ids. Helvetica/Times/Courier render real italic via Liberation; Cormorant and Playfair render real italic via bundled italic TTFs (Inter/Caveat/Comfortaa still fall back to regular)
-* ✅ Bold Markdown for curated editorial serifs — `**bold**` and `***bold-italic***` on `Cormorant` / `PlayfairDisplay` resolve to bundled static Bold + BoldItalic TTFs (instanced from the variable masters at weight=700). Closes the bold-fallback documented limitation for the two editorial-serif families
-* ⏳ Multi-panel spill for long Markdown letters
-* ⏳ Father's Day templates (calendar-driven SKU expansion)
-* ✅ AI imagery (Leapfrog 3) — authoring-time `ai-asset generate` subcommand that bakes one image to disk with a provenance sidecar (never runs at render time). Image-reference-mode default, POD-aware sizing (exact trim+bleed at 300 PPI, model-supported request sizes), sRGB-tagged, first-use consent, trademark blocklist, and hard category rails (sympathy / religious iconography / likeness / photo replacement refuse by default). Opt-in via `pip install holiday-card[ai]` + `OPENAI_API_KEY`, or via OpenRouter as a second provider (`--provider openrouter` + `OPENROUTER_API_KEY`, no extra; pinned upstream vendor, no fallbacks). See "AI imagery" below
+* ✅ Bold Markdown for curated editorial serifs — `**bold**` and `***bold-italic***` on `Cormorant` / `PlayfairDisplay` resolve to bundled static Bold + BoldItalic TTFs (instanced from the variable masters at weight=700). SVG and PNG output use them; bold in PDF is in [Open work](#open-work)
+* ✅ AI imagery (Leapfrog 3) — authoring-time `ai-asset generate` subcommand that bakes one image to disk with a provenance sidecar (never runs at render time). Image-reference-mode default, POD-aware sizing (exact trim+bleed at 300 PPI, model-supported request sizes), sRGB-tagged, first-use consent, trademark blocklist, and hard category rails (sympathy / religious iconography / likeness / photo replacement refuse by default). Opt-in via the `[ai]` extra + `OPENAI_API_KEY`, or via OpenRouter as a second provider (`--provider openrouter` + `OPENROUTER_API_KEY`, no extra; pinned upstream vendor, no fallbacks). See [AI imagery](#ai-imagery-optional-personal-use)
 * ❌ Render-time AI fill, AI-generated copy, panel/photo replacement — deliberately out of scope per the AI-feature consensus doc
 
 ## Architecture

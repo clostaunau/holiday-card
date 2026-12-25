@@ -1,12 +1,12 @@
 # holiday-card — Development Guidelines
 
-Last updated: 2026-09-30. Wave 2 architecture refactor is **complete**.
+Last updated: 2026-12-24. Wave 2 architecture refactor is **complete**.
 Of the five industry-panel leapfrogs, **L1 (POD prepress), L2-engineering
 (curated taste layer), L3 (AI imagery — authoring-time `ai-asset generate`
 in its narrow, hard-railed form), L4 (cards-as-code identity), and L5
-(template microsite) are shipped**; only L2-illustrator (needs a human
-contractor) remains. Codebase is at v1.3.0 with all CI quality gates
-blocking.
+(template microsite) are shipped**. Codebase is at v1.3.0 with all CI
+quality gates blocking. What is left to do is listed in one place: the
+README's [Open work](README.md#open-work).
 
 ## TL;DR for a fresh session
 
@@ -22,7 +22,7 @@ Three renderers consume the same IR: `IRReportLabRenderer` (PDF, default),
 `SVGRenderer`, `PNGRenderer`. Adding a fourth backend is the same pattern.
 
 ```bash
-pipx install holiday-card           # canonical user install
+pipx install "git+https://github.com/clostaunau/holiday-card.git"   # user install (git, Python 3.11+; not on PyPI)
 uv sync --extra dev                 # hacking: locked deps from uv.lock (`pip install -e ".[dev]"` still works, unpinned)
 holiday-card create christmas-classic -m "Merry Christmas!"     # writes a PDF
 holiday-card create christmas-classic --format svg              # writes an SVG
@@ -198,7 +198,8 @@ scripts/                # Stand-alone helpers used by CI/Actions
                         #   make_openrouter_fixtures.py — writes the image-bearing OpenRouter
                         #     response fixtures + golden request deterministically (dev-only, #149)
 .github/workflows/      # CI: ci.yml (lint/type/test → build → smoke of the installed wheel;
-                        #     `audit` = pip-audit of the uv.lock export, fails on any known CVE)
+                        #     `audit` = pip-audit of the uv.lock export, fails on any known CVE
+                        #     except dated, justified ignores)
                         #     render-cards.yml (PR-comment card previews; job summary on fork PRs)
                         #     microsite.yml (build + deploy gallery to GitHub Pages)
                         #     latest-deps.yml (weekly unpinned canary + weekly lock audit)
@@ -242,7 +243,10 @@ a constraint.
 ### Releasing
 
 The version lives only in `src/holiday_card/__init__.py` (`__version__`;
-`pyproject.toml` reads it via `[tool.hatch.version]`). A release is a tag:
+`pyproject.toml` reads it via `[tool.hatch.version]`).
+
+**PyPI publishing is deferred (N1). Do not push a `v*` tag until the owner
+lifts this.** Once lifted, a release is a tag:
 
 1. Bump `__version__` in `src/holiday_card/__init__.py`.
 2. Add a `## vX.Y.Z — "…" — YYYY-MM-DD` section to `RELEASE_NOTES.md`
@@ -343,9 +347,9 @@ miscarriage-spare         pet-loss-spare
 Remaining gaps (out-of-scope features, each raises
 `UnsupportedFeatureError` rather than silently dropping content):
 SVG path **arc** commands (`A`/`a` — no shipped template uses arcs),
-photo `effects` / `frame_style`, text
-`font_file`; an unknown `font_family` raises `UnknownFontError` (a
-subclass). **Fail loud, not silent** is the convention.
+photo `effects` / `frame_style`, `ImageElement` auto-sizing
+(width/height = None), text `font_file`; an unknown `font_family`
+raises `UnknownFontError` (a subclass). **Fail loud, not silent** is the convention.
 
 To support a new feature: extend `core/compiler.py` to lower the
 relevant `Card` field into IR commands, then make sure each backend
@@ -403,18 +407,11 @@ template editing; a JSON "render plan" backend for downstream tooling.
   non-loopback sockets unless marked `live_ai` (autouse guard in
   `tests/conftest.py`, #143)
 
-## Known issues (good first tasks for a fresh session)
+## Known issues
 
-- **Out-of-scope compiler features (genuinely deferred, not bugs):**
-  SVG path arc commands (`A`/`a` — no shipped template uses arcs),
-  photo `effects` / `frame_style`, and `ImageElement` auto-sizing
-  (width/height = None). All raise `UnsupportedFeatureError` at
-  compile time — the "fail loud, not silent" convention.
-- **L2 illustrator commission is the outstanding strategic item:**
-  Not a code task — the panel's recommendation in
-  `consensus-general.md` is to commission ~30 hand-illustrated SVG
-  motifs in one opinionated voice and migrate the shipped templates
-  to use them. Needs a contractor, not a PR.
+Open work, including known defects, is listed only in the README:
+[Open work](README.md#open-work). Compiler limits that are out of scope
+are under "Remaining gaps" above.
 
 ## Gotchas (rules that bite)
 
