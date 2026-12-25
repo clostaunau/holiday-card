@@ -743,9 +743,8 @@ class PNGRenderer:
                     subpath, current_path, (cp.x, cp.y), (end.x, end.y),
                 )
                 current_path = (end.x, end.y)
-            elif op.op == "close":
-                if subpath:
-                    subpath.append(subpath[0])
+            elif op.op == "close" and subpath:
+                subpath.append(subpath[0])
 
         if subpath:
             subpaths.append(subpath)

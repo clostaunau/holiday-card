@@ -161,11 +161,58 @@ def test_latest_deps_audits_the_lock_weekly(workflows: dict[str, dict[str, Any]]
     assert re.search(r"uvx pip-audit==\d+\.\d+\.\d+ ", scripts)
 
 
-def test_every_pip_audit_ignore_is_justified() -> None:
-    for path in WORKFLOW_FILES:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if "--ignore-vuln" in line:
-                assert "#" in line, f"{path.name}: unjustified suppression: {line.strip()}"
+GATE_CONDITION = "${{ !cancelled() && steps.install.outcome == 'success' }}"
+
+
+def test_latest_deps_reports_every_gate(workflows: dict[str, dict[str, Any]]) -> None:
+    # One failing gate must not hide the others; a failed install skips them all (#192).
+    steps = workflows["latest-deps.yml"]["jobs"]["latest"]["steps"]
+    (install,) = [i for i, step in enumerate(steps) if "uv pip install" in step.get("run", "")]
+    assert steps[install].get("id") == "install"
+    gates = [step for step in steps[install + 1 :] if step.get("run") != "uv pip list"]
+    assert [step.get("run") for step in gates] == [
+        "ruff check src/ tests/ scripts/",
+        "mypy src/",
+        "pytest -v",
+    ]
+    assert [step.get("if") for step in gates] == [GATE_CONDITION] * 3
+
+
+def _pip_audit_ignores(path: Path) -> list[tuple[str, str]]:
+    """``(advisory ID, same-line comment)`` for every ignore flag outside a comment line."""
+    ignores = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        code, _, comment = line.partition("#")
+        ignores += [(vuln, comment.strip()) for vuln in re.findall(r"--ignore-vuln[ =]?(\S*)", code)]
+    return ignores
+
+
+def test_pip_audit_ignores_only_the_known_unfixed_advisory() -> None:
+    ci = _pip_audit_ignores(WORKFLOWS_DIR / "ci.yml")
+    assert [vuln for vuln, _ in ci] == ["CVE-2026-137940"]
+    assert _pip_audit_ignores(WORKFLOWS_DIR / "latest-deps.yml") == ci
+
+
+@pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda p: p.name)
+def test_every_pip_audit_ignore_is_justified(path: Path) -> None:
+    unjustified = [
+        (vuln, comment)
+        for vuln, comment in _pip_audit_ignores(path)
+        if not re.search(r"\b\d{4}-\d{2}-\d{2}\b", comment) or "Remove when" not in comment
+    ]
+    assert unjustified == []
+
+
+@pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda p: p.name)
+def test_no_workflow_uses_continue_on_error(path: Path) -> None:
+    workflow = _load(path)
+    offenders = [job_id for job_id, job in workflow["jobs"].items() if "continue-on-error" in job]
+    offenders += [
+        f"{job_id}: {step.get('name', step.get('run', step.get('uses')))}"
+        for job_id, step in _steps(workflow)
+        if "continue-on-error" in step
+    ]
+    assert offenders == []
 
 
 def test_dependabot_watches_actions_and_the_uv_lock() -> None:

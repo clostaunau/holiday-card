@@ -603,3 +603,17 @@ def test_png_flattens_large_curves_into_short_chords() -> None:
     (subpath,) = renderer._flatten_path(geom)
     chords = [math.dist(a, b) for a, b in zip(subpath, subpath[1:], strict=False)]
     assert max(chords) <= 8.0, max(chords)
+
+
+def test_png_close_op_returns_to_the_start_and_ignores_an_empty_subpath() -> None:
+    from holiday_card.core.render_ir import BeginPage, PathGeom, PathOp
+
+    renderer = PNGRenderer(dpi=72)
+    renderer._begin_page(BeginPage(width=100, height=100))
+    closed = PathGeom(ops=(
+        PathOp(op="move", points=(_pt(10, 20),)),
+        PathOp(op="line", points=(_pt(60, 20),)),
+        PathOp(op="close"),
+    ))
+    assert renderer._flatten_path(closed) == [[(10.0, 80.0), (60.0, 80.0), (10.0, 80.0)]]
+    assert renderer._flatten_path(PathGeom(ops=(PathOp(op="close"),))) == []
