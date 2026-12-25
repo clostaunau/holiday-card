@@ -192,11 +192,16 @@ holiday-card create christmas-photo-ornament -i cover.jpg -i star.jpg -o card.pd
 ```
 
 The first `-i` fills slot `photo` (the cover), the second fills
-`photo-2`, and so on. Slots you don't fill keep the placeholder. Your
-photo takes the slot's position, size, clip shape and layering, and it
-is fitted inside the slot without cropping. More `-i` values than the
-template has slots, or any `-i` on a template with no slots, is an error
-(exit 2) rather than being dropped.
+`photo-2`, and so on. Slots you don't fill keep the placeholder:
+`create` prints a warning naming them, and still writes the file and
+exits 0. Fill every slot before you send a card to a printer. `preview`
+does not warn.
+
+Your photo takes the slot's position, size, clip shape and layering. It
+is scaled to fill the slot, centred, and whatever doesn't fit the slot's
+shape is cropped (unless the template sets `fit: contain`). More `-i`
+values than the template has slots, or any `-i` on a template with no
+slots, is an error (exit 2) rather than being dropped.
 
 `--image` may point anywhere on disk. It goes through the same content
 check (a PNG or JPEG, whatever the extension says).
