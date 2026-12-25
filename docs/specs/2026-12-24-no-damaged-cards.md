@@ -51,11 +51,12 @@ All are defaults, open to veto in the PR that implements them.
   corner star (9 on `christmas-geometric`, 8 on `christmas-photo-ornament`).
   They are complete and legible, so they stay where they are (S9).
 - **N5** is measured on the native panel, so every target gets the same lines.
-  9 pt prints at 9.5 pt on `moo-a6` with `fill` and 8.7 pt with `letterbox`.
+  9 pt prints at 9.5 pt on `moo-a6` with `fill` and 8.8 pt with `letterbox`.
   Text a template already sets below 9 pt, and that prints in full, is kept.
 - **N7** also covers combining marks and control characters, which the backends
   cannot draw correctly even when the font has a glyph. Text is composed to NFC
-  first, and invisible characters are removed.
+  first. Invisible characters are removed, not refused, even when the font lacks
+  them.
 - **N9**: MOO's UK page also prints 107 x 152 mm in its product size tile. The US
   size needs separate horizontal and vertical bleed, so it is not a constant
   swap.
@@ -109,7 +110,8 @@ whichever merges later rebases. S6-S9 all edit the text path of
 - Do not edit `RELEASE_NOTES.md` or `docs/engineering-log.md`; return the text.
   One close-out PR adds all entries, which avoids conflicts between slices.
 - "Clear of art" is asserted from geometry over all 21 templates, never from
-  extracted PDF text.
+  extracted PDF text. The one exemption is the 17 covers named under "N4 over
+  'clear of art'".
 
 ## Not in scope
 

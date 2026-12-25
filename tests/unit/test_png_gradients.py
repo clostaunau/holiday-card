@@ -9,6 +9,7 @@ each channel may differ by at most 1.
 
 from __future__ import annotations
 
+import ast
 import math
 import time
 from pathlib import Path
@@ -121,3 +122,25 @@ def test_gradient_math_only_sees_float_images(
     monkeypatch.setattr(png_backend.ImageMath, "lambda_eval", spy)
     _render(paint, tmp_path, size=40)
     assert modes == ["F", "F"]
+
+
+def test_the_only_image_math_call_never_converts_to_integers() -> None:
+    """The other half of the CVE-2026-137940 ignore: no second call, no ``a["int"]`` inside it."""
+    src = Path(png_backend.__file__).parents[1]
+    trees = {path.name: ast.parse(path.read_text("utf-8")) for path in src.rglob("*.py")}
+    calls = [
+        (name, node.attr)
+        for name, tree in trees.items()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "ImageMath"
+    ]
+    assert calls == [("png_backend.py", "lambda_eval")]
+    gradient_t = next(
+        node
+        for node in ast.walk(trees["png_backend.py"])
+        if isinstance(node, ast.FunctionDef) and node.name == "_gradient_t"
+    )
+    strings = {n.value for n in ast.walk(gradient_t) if isinstance(n, ast.Constant)}
+    assert "int" not in strings
