@@ -1834,6 +1834,34 @@
           "default": "left",
           "description": "Text alignment"
         },
+        "box_bottom": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest edge of the space inside text and letters may use, in inches from the panel bottom (None = 0.5, or lower if the first line is). Ignored for rotated text.",
+          "title": "Box Bottom"
+        },
+        "box_top": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Highest edge of the space inside text and letters may use, in inches from the panel bottom (None = 0.5 below the panel top, or higher if the first line is). Ignored for rotated text.",
+          "title": "Box Top"
+        },
         "color": {
           "anyOf": [
             {
@@ -1911,7 +1939,7 @@
             }
           ],
           "default": null,
-          "description": "Maximum lines when using WRAP strategy (None = unlimited)",
+          "description": "Maximum lines when using WRAP strategy (None = unlimited). Does not limit inside text or letters: their box does.",
           "title": "Max Lines"
         },
         "min_font_size": {

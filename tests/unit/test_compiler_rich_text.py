@@ -11,7 +11,12 @@ from typing import Any
 
 import pytest
 
-from holiday_card.core.compiler import CompileContext, compile_card
+from holiday_card.core.compiler import (
+    CompileContext,
+    _compile_rich_text,
+    _wrap_styled_runs,
+    compile_card,
+)
 from holiday_card.core.markdown import parse_markdown
 from holiday_card.core.models import (
     Card,
@@ -21,7 +26,7 @@ from holiday_card.core.models import (
     TextAlignment,
     TextElement,
 )
-from holiday_card.core.render_ir import DrawText, TextRun
+from holiday_card.core.render_ir import DrawText, RenderCommand, TextRun
 from holiday_card.core.text_measure import default_text_measurer
 from holiday_card.utils.measurements import inches_to_points
 
@@ -36,8 +41,8 @@ _LONG = (
 )
 
 
-def _lines(markdown: str, **overrides: Any) -> list[list[TextRun]]:
-    """Compile ``markdown`` on a hand-placed front panel; runs grouped by baseline."""
+def _front_panel(markdown: str, **overrides: Any) -> Panel:
+    """A hand-placed front panel holding ``markdown`` as its only text."""
     fields: dict[str, Any] = {
         "x": _X_IN, "y": 2.75, "width": 3.25,
         "font_family": "Helvetica", "font_size": 12,
@@ -45,16 +50,24 @@ def _lines(markdown: str, **overrides: Any) -> list[list[TextRun]]:
     }
     fields.update(overrides)
     text = TextElement(id="letter", content="", rich_content=parse_markdown(markdown), **fields)
-    panel = Panel(
+    return Panel(
         id="front-panel", position=PanelPosition.FRONT,
         x=0.0, y=0.0, width=4.25, height=5.5, text_elements=[text],
     )
+
+
+def _by_baseline(commands: list[RenderCommand]) -> list[list[TextRun]]:
+    runs = [c.run for c in commands if isinstance(c, DrawText)]
+    return [list(line) for _, line in groupby(runs, key=lambda r: r.origin.y)]
+
+
+def _lines(markdown: str, **overrides: Any) -> list[list[TextRun]]:
+    """Compile ``markdown`` on a hand-placed front panel; runs grouped by baseline."""
     card = Card(
         name="rich-text", template_id="rich-text",
-        fold_type=FoldType.HALF_FOLD, panels=[panel],
+        fold_type=FoldType.HALF_FOLD, panels=[_front_panel(markdown, **overrides)],
     )
-    runs = [c.run for c in compile_card(card, _NO_IMPOSE) if isinstance(c, DrawText)]
-    return [list(line) for _, line in groupby(runs, key=lambda r: r.origin.y)]
+    return _by_baseline(compile_card(card, _NO_IMPOSE))
 
 
 def _box(run: TextRun) -> tuple[float, float]:
@@ -109,12 +122,22 @@ def test_styled_word_and_its_punctuation_wrap_together(alignment: str) -> None:
 
 
 def test_overlong_mixed_word_sits_alone_on_its_line() -> None:
-    assert _joined(_lines("a un*believ*able b", width=0.4)) == ["a", "unbelievable", "b"]
+    # Called directly: compile_card refuses a word wider than its element (#199).
+    [paragraph] = parse_markdown("a un*believ*able b").paragraphs
+    [runs] = paragraph.hard_lines
+    lines = _wrap_styled_runs(
+        runs, inches_to_points(0.4), "Helvetica", 12, default_text_measurer()
+    )
+    assert ["".join(run.text for run in line) for line in lines] == ["a", "unbelievable", "b"]
 
 
 @pytest.mark.parametrize("markdown", ["unbelievable b", "un*believ*able b"])
 def test_overlong_first_word_starts_on_the_first_baseline(markdown: str) -> None:
-    lines = _lines(markdown, width=0.4)
+    # Called directly: compile_card refuses a word wider than its element (#199).
+    panel = _front_panel(markdown, width=0.4)
+    lines = _by_baseline(
+        _compile_rich_text(panel.text_elements[0], panel, default_text_measurer())
+    )
     assert _joined(lines) == ["unbelievable", "b"]
     assert lines[0][0].origin.y == inches_to_points(2.75)
 

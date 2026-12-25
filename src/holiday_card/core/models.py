@@ -684,7 +684,8 @@ class TextElement(BaseModel):
     max_lines: int | None = Field(
         default=None,
         ge=1,
-        description="Maximum lines when using WRAP strategy (None = unlimited)"
+        description="Maximum lines when using WRAP strategy (None = unlimited). Does not "
+        "limit inside text or letters: their box does."
     )
     min_font_size: int = Field(
         default=8,
@@ -692,6 +693,32 @@ class TextElement(BaseModel):
         le=72,
         description="Minimum font size for SHRINK strategy (points)"
     )
+    box_top: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Highest edge of the space inside text and letters may use, in inches "
+        "from the panel bottom (None = 0.5 below the panel top, or higher if the first line "
+        "is). Ignored for rotated text.",
+    )
+    box_bottom: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Lowest edge of the space inside text and letters may use, in inches "
+        "from the panel bottom (None = 0.5, or lower if the first line is). Ignored for "
+        "rotated text.",
+    )
+
+    @model_validator(mode="after")
+    def _box_is_not_empty(self) -> "TextElement":
+        if (
+            self.box_top is not None
+            and self.box_bottom is not None
+            and self.box_top <= self.box_bottom
+        ):
+            raise ValueError(
+                f"box_top ({self.box_top:g}) must be above box_bottom ({self.box_bottom:g})"
+            )
+        return self
 
     @model_validator(mode="after")
     def _no_letter_plus_rich(self) -> "TextElement":

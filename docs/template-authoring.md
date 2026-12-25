@@ -119,6 +119,8 @@ text_elements:
     x: 2.125                         # anchor; see alignment
     y: 2.75                          # baseline of the first line; later lines go down
     width: 3.75                      # wrap / shrink width (optional)
+    box_top: 4.5                     # highest and lowest edge the text may use,
+    box_bottom: 1.0                  # inches from the panel bottom (optional)
     font_family: PlayfairDisplay     # a font ID, see below
     font_size: 36                    # 6–144 pt
     font_style: normal               # normal, bold, italic, bold_italic
@@ -134,6 +136,32 @@ text_elements:
 `--message` fills the front element with id `greeting` (or the first front
 text), and `--inside-message`, `--voice`, `--inside-message-md` and the
 letter flags fill the inside element with id `message`.
+
+**Text that has to fit.** Inside text, and any Markdown or letter, is
+fitted to a box or refused. The box is `width` wide and runs from
+`box_bottom` to `box_top`. An edge you leave out is 0.5 in inside the
+panel, or as far out as a line at your `y` needs. In this order:
+
+1. Text that fits where the template puts it stays there.
+2. Otherwise it wraps to `width` and starts higher, just far enough for
+   its last line to fit.
+3. Otherwise it shrinks, one point at a time, to 9 pt or to your
+   `min_font_size` if that is larger.
+4. Otherwise it is refused: `create`, `preview` and `validate` exit 2,
+   name the element and the space, and write no file.
+
+Inside text ignores `max_lines`: the box is the limit. Plain inside text
+with `overflow_strategy: truncate` is not fitted and may end in "...".
+Rotated text is never moved, and has to stay on the panel instead of in
+the box. Other plain text on the front and back is not fitted yet.
+
+Keep `width` on the panel: long text wraps to the full `width`, even past
+the edge. `create` does not check this, but `validate` reports inside text
+whose `width` crosses the panel edge.
+
+Set `box_top` and `box_bottom` when the panel that takes the message has
+art or a photo. The compiler does not look for them, so a long letter
+prints over anything inside the box.
 
 ## Fonts
 
