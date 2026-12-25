@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from holiday_card.core.compiler import CompileContext, compile_card
+from holiday_card.core.compiler import CompileContext, _wrap_styled_runs, compile_card
 from holiday_card.core.markdown import parse_markdown
 from holiday_card.core.models import (
     Card,
@@ -109,7 +109,13 @@ def test_styled_word_and_its_punctuation_wrap_together(alignment: str) -> None:
 
 
 def test_overlong_mixed_word_sits_alone_on_its_line() -> None:
-    assert _joined(_lines("a un*believ*able b", width=0.4)) == ["a", "unbelievable", "b"]
+    # Called directly: compile_card refuses a word wider than its element (#199).
+    [paragraph] = parse_markdown("a un*believ*able b").paragraphs
+    [runs] = paragraph.hard_lines
+    lines = _wrap_styled_runs(
+        runs, inches_to_points(0.4), "Helvetica", 12, default_text_measurer()
+    )
+    assert ["".join(run.text for run in line) for line in lines] == ["a", "unbelievable", "b"]
 
 
 @pytest.mark.parametrize("markdown", ["unbelievable b", "un*believ*able b"])

@@ -38,6 +38,11 @@ def _paths(problems: list[TemplateProblem]) -> list[str]:
     return [p.path for p in problems]
 
 
+def _message(data: dict[str, Any]) -> dict[str, Any]:
+    panel = next(p for p in data["panels"] if p["position"] == "inside_right")
+    return next(t for t in panel["text_elements"] if t["id"] == "message")
+
+
 class TestFonts:
     def test_unknown_font_family_is_a_problem(self) -> None:
         data = _classic_data()
@@ -72,6 +77,21 @@ class TestBounds:
         assert _paths(problems) == ["panels[front].text_elements[greeting]"]
         assert "outside" in problems[0].message
         assert "4.25" in problems[0].message
+
+    @pytest.mark.parametrize("edge", ["box_top", "box_bottom"])
+    def test_box_outside_the_panel_is_reported(self, edge: str) -> None:
+        data = _classic_data()
+        _message(data)[edge] = 5.75
+
+        problem = _check(data)[0]
+
+        assert problem.path == f"panels[inside_right].text_elements[message].{edge}"
+        assert problem.message == f"{edge} 5.75 in is above the 4.25×5.5 in panel"
+
+    def test_box_edge_on_the_panel_edge_is_fine(self) -> None:
+        data = _classic_data()
+        _message(data).update(box_top=5.5, box_bottom=0)
+        assert _check(data) == []
 
     def test_circle_outside_panel_is_a_problem(self) -> None:
         data = _classic_data()
@@ -155,6 +175,17 @@ class TestCompileSmoke:
         assert _paths(problems) == ["<compile>"]
         assert "cannot draw '🎄' (U+1F384 CHRISTMAS TREE)" in problems[0].message
         assert "/front/greeting" in problems[0].message
+
+    def test_default_text_that_does_not_fit_is_a_compile_problem(self) -> None:
+        data = _classic_data()
+        _message(data).update(content="Merry Christmas to you all. " * 35, width=1.0)
+
+        problems = _check(data)
+
+        assert _paths(problems) == ["<compile>"]
+        assert problems[0].message.startswith(
+            "text does not fit in christmas-classic/inside_right/message: at 9 pt it is "
+        )
 
     def test_unknown_font_is_not_reported_twice(self) -> None:
         # compile_card would also refuse the font; one problem is enough.

@@ -60,6 +60,16 @@ def test_shape_and_text_examples_pass_every_check() -> None:
     assert check_template(template) == []
 
 
+def test_guide_documents_the_text_box() -> None:
+    [texts] = _blocks_with("text_elements")
+    [example] = texts["text_elements"]
+    assert example["box_bottom"] < example["y"] < example["box_top"] <= 5.5
+    section = _GUIDE.read_text().split("\n## Text\n")[1].split("\n## ")[0]
+    prose = " ".join(section.split("```")[2].split())
+    for fact in ("`box_top`", "`box_bottom`", "0.5 in", "9 pt", "`max_lines`", "photo"):
+        assert fact in prose, fact
+
+
 @pytest.mark.parametrize("index", range(4))
 def test_fill_examples_are_valid(index: int) -> None:
     fills = _blocks_with("fill")
