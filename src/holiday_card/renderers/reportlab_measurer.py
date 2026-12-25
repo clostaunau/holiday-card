@@ -7,11 +7,21 @@ metrics, curated names their registered TTFs.
 
 from __future__ import annotations
 
-from reportlab.pdfbase.pdfmetrics import getAscentDescent, stringWidth
+import unicodedata
 
-from holiday_card.renderers.font_registry import ensure_default_fonts_registered, known_font_ids
+from reportlab.pdfbase.pdfmetrics import getAscentDescent, getFont, stringWidth
+
+from holiday_card.renderers.font_registry import (
+    ensure_default_fonts_registered,
+    known_font_ids,
+    resolve_font_id,
+)
 
 __all__ = ["ReportLabTextMeasurer"]
+
+# Control characters and combining marks: the backends cannot draw the former
+# or position the latter, whatever the font's cmap says.
+_UNDRAWABLE_CATEGORIES = frozenset({"Cc", "Mn", "Mc", "Me"})
 
 
 class ReportLabTextMeasurer:
@@ -33,3 +43,18 @@ class ReportLabTextMeasurer:
     def known_font_ids(self) -> frozenset[str]:
         """The bundled base-14 + curated catalog."""
         return known_font_ids()
+
+    def missing_glyphs(self, text: str, font_id: str) -> tuple[str, ...]:
+        """Characters with no glyph (or glyph 0), plus every control and combining mark.
+
+        Strict: newline, tab and absent spaces are reported too; the compiler
+        repairs those first (``core.printable_text.normalize_text``).
+        """
+        # The resolved name is the embedded TTF; "Helvetica" itself is an AFM font.
+        glyphs = getFont(resolve_font_id(font_id)).face.charToGlyph
+        return tuple(
+            char
+            for char in dict.fromkeys(text)
+            if not glyphs.get(ord(char))
+            or unicodedata.category(char) in _UNDRAWABLE_CATEGORIES
+        )
