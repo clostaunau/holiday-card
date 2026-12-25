@@ -323,8 +323,8 @@ included, under every element, #153), fold lines, identity
 or rotation-only group transforms, and **bleed extension** on edges
 that touch the page trim (`card.bleed` / `panel.bleed` default to
 0.125", capped at the page geometry's bleed: the default `letter`
-page has **no bleed** so nothing extends, while the POD targets carry
-0.125", D7 / #59). **All 21 shipped templates currently compile
+page has **no bleed** so nothing extends, while `per-panel-pdf` carries
+0.125" and `moo-a6` 2 mm, D7 / #59 / #196). **All 21 shipped templates currently compile
 cleanly:**
 
 ```

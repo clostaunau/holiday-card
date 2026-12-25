@@ -107,8 +107,9 @@ don't render yet.
   text and images to `100`, and higher draws on top. Ties keep file order,
   with shapes first, then images, then text.
 - **Bleed.** On the POD targets a background that touches the trim
-  extends 0.125 in past it. Keep text 0.25 in inside the trim (the safe
-  zone); `create --export-for moo-a6` warns when it isn't.
+  extends past it: 0.125 in on `per-panel-pdf`, 2 mm on `moo-a6`. Keep
+  text 0.25 in inside the trim (the safe zone);
+  `create --export-for moo-a6` warns when it isn't.
 
 ## Text
 
@@ -367,8 +368,8 @@ vector. The rules:
 - **Cover, always.** The image fills the panel's background rect and the
   overflow is cropped, centred. There is no `fit` option.
 - **Bleed.** It covers exactly the rect `background_color` covers, so it
-  extends into the bleed wherever the background does (0.125 in on the POD
-  targets, nothing on `letter`).
+  extends into the bleed wherever the background does (0.125 in on
+  `per-panel-pdf`, 2 mm on `moo-a6`, nothing on `letter`).
 - **Under everything.** It is drawn over `background_color` and under the
   border and every element, whatever their `z_index`; nothing can go under
   it. It rotates with its panel, so on the letter sheet the inside panels'
@@ -377,10 +378,10 @@ vector. The rules:
   paths, no `..`, no symlinks out of the template directory, and the file
   must really be a PNG or JPEG.
 - **Resolution.** PPI is measured at the covering size. An asset baked by
-  `ai-asset generate --export-for moo-a6` (1314 × 1824 px) prints at
-  309 PPI on `letter`, but at 276 PPI on `moo-a6`, which scales the panel
+  `ai-asset generate --export-for moo-a6` (1288 × 1796 px) prints at
+  303 PPI on `letter`, but at 276 PPI on `moo-a6`, which scales the panel
   by 1.06 to fill the A6 trim; that warns. For 300 PPI on `moo-a6` give
-  at least 1427 × 1824 px: `ai-asset generate --export-for moo-a6
+  at least 1398 × 1796 px: `ai-asset generate --export-for moo-a6
   --for-panel-background` bakes exactly that (the panel as the target
   places it, fit scale and bleed included; `--panel-size WxH` for a panel
   other than 4.25 × 5.5 in), and it prints at 300 PPI or more on `letter`

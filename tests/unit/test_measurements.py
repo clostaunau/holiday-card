@@ -139,14 +139,25 @@ class TestPageGeometryWithBleed:
 
 
 class TestPageGeometryMOO:
-    """``PageGeometry.moo_a6()`` is a stub for the upcoming --export-for PR."""
+    """``PageGeometry.moo_a6()``: MOO's published UK greeting-card size (#196)."""
 
-    def test_moo_a6_has_industry_bleed_and_a6_trim(self) -> None:
+    def test_moo_a6_is_105x148_mm_with_2_mm_bleed(self) -> None:
+        # Literal on purpose: this is the pin on the published figures.
         geom = PageGeometry.moo_a6()
-        assert geom.bleed_in == 0.125
-        # A6 is roughly 4.13 x 5.83 inches
-        assert geom.trim_width_in == 4.13
-        assert geom.trim_height_in == 5.83
+        assert geom.trim_width_in * 25.4 == pytest.approx(105.0)
+        assert geom.trim_height_in * 25.4 == pytest.approx(148.0)
+        assert geom.bleed_in * 25.4 == pytest.approx(2.0)
+        assert (geom.sheet_width_in, geom.sheet_height_in) == (
+            geom.trim_width_in, geom.trim_height_in,
+        )
+        _, _, w, h = geom.media_box_pts
+        assert (w / 72 * 25.4, h / 72 * 25.4) == pytest.approx((109.0, 152.0))
+
+    def test_moo_a6_safe_zone_is_inside_moos(self) -> None:
+        # MOO UK's safe area is 101 x 144 mm; text we accept must sit inside it.
+        _, _, w, h = PageGeometry.moo_a6().art_box_pts
+        assert w / 72 * 25.4 <= 101.0
+        assert h / 72 * 25.4 <= 144.0
 
 
 class TestPanelFit:
@@ -155,14 +166,18 @@ class TestPanelFit:
     def test_fill_scale_is_the_larger_ratio(self):
         from holiday_card.utils.measurements import panel_fit_scale
 
-        s = panel_fit_scale(4.25, 5.5, PageGeometry.moo_a6(), "fill")
-        assert s == pytest.approx(5.83 / 5.5)
+        geom = PageGeometry.moo_a6()
+        s = panel_fit_scale(4.25, 5.5, geom, "fill")
+        assert s == pytest.approx(geom.trim_height_in / 5.5)
+        assert s == pytest.approx(1.0594, abs=1e-4)
 
     def test_letterbox_scale_is_the_smaller_ratio(self):
         from holiday_card.utils.measurements import panel_fit_scale
 
-        s = panel_fit_scale(4.25, 5.5, PageGeometry.moo_a6(), "letterbox")
-        assert s == pytest.approx(4.13 / 4.25)
+        geom = PageGeometry.moo_a6()
+        s = panel_fit_scale(4.25, 5.5, geom, "letterbox")
+        assert s == pytest.approx(geom.trim_width_in / 4.25)
+        assert s == pytest.approx(0.9727, abs=1e-4)
 
     def test_native_scale_is_one(self):
         from holiday_card.utils.measurements import panel_fit_scale
@@ -178,16 +193,21 @@ class TestPanelFit:
     def test_moo_a6_fill_background_extends_every_edge(self):
         from holiday_card.utils.measurements import fitted_panel_background_in
 
-        w, h = fitted_panel_background_in(4.25, 5.5, PageGeometry.moo_a6(), "fill", 0.125)
-        assert w == pytest.approx(4.25 * 5.83 / 5.5 + 0.25)  # ≈ 4.755: overflows the trim
-        assert h == pytest.approx(6.08)
+        geom = PageGeometry.moo_a6()
+        w, h = fitted_panel_background_in(4.25, 5.5, geom, "fill", geom.bleed_in)
+        # ≈ 4.660 in: overflows the trim
+        assert w == pytest.approx(4.25 * geom.trim_height_in / 5.5 + 2 * geom.bleed_in)
+        assert w == pytest.approx(4.660, abs=1e-3)
+        assert h == pytest.approx(geom.trim_height_in + 2 * geom.bleed_in)
 
     def test_moo_a6_letterbox_extends_the_fitted_axis_only(self):
         from holiday_card.utils.measurements import fitted_panel_background_in
 
-        w, h = fitted_panel_background_in(4.25, 5.5, PageGeometry.moo_a6(), "letterbox", 0.125)
-        assert w == pytest.approx(4.38)
-        assert h == pytest.approx(5.5 * 4.13 / 4.25)  # paper band: no bleed
+        geom = PageGeometry.moo_a6()
+        w, h = fitted_panel_background_in(4.25, 5.5, geom, "letterbox", geom.bleed_in)
+        assert w == pytest.approx(geom.trim_width_in + 2 * geom.bleed_in)
+        assert h == pytest.approx(5.5 * geom.trim_width_in / 4.25)  # paper band: no bleed
+        assert h == pytest.approx(5.350, abs=1e-3)
 
     def test_native_background_is_panel_plus_bleed(self):
         from holiday_card.utils.measurements import fitted_panel_background_in

@@ -703,10 +703,11 @@ class TestTextRotation:
 # ---------------------------------------------------------------------------
 
 
-_A6_W_PT = 4.13 * 72
-_A6_H_PT = 5.83 * 72
-_FILL_S = 5.83 / 5.5         # max(4.13/4.25, 5.83/5.5)
-_LETTERBOX_S = 4.13 / 4.25   # min(...)
+_A6 = PageGeometry.moo_a6()
+_A6_W_PT = _A6.trim_width_pts
+_A6_H_PT = _A6.trim_height_pts
+_FILL_S = _A6.trim_height_in / 5.5        # the larger of the two axis ratios
+_LETTERBOX_S = _A6.trim_width_in / 4.25   # the smaller
 
 
 def _native_panel(**kwargs: object) -> Panel:
@@ -752,10 +753,10 @@ class TestPanelFit:
         assert len(groups) == 1
         t = groups[0].transform
         assert t.scale_x == pytest.approx(_FILL_S) and t.scale_y == pytest.approx(_FILL_S)
-        assert t.scale_x == pytest.approx(1.0600, abs=1e-4)
+        assert t.scale_x == pytest.approx(1.0594, abs=1e-4)
         assert (t.pivot_x, t.pivot_y, t.rotate_deg) == (0.0, 0.0, 0.0)
         assert t.offset_x == pytest.approx((_A6_W_PT - 4.25 * 72 * _FILL_S) / 2)
-        assert t.offset_x == pytest.approx(-0.1875 * 72, abs=0.01)
+        assert t.offset_x == pytest.approx(-0.1843 * 72, abs=0.01)
         assert t.offset_y == pytest.approx(0.0, abs=1e-9)
         # The group is the outermost one of the panel: every draw sits inside it.
         first_draw = next(i for i, c in enumerate(commands) if isinstance(c, DrawShape))
@@ -767,7 +768,7 @@ class TestPanelFit:
         assert len(groups) == 1
         t = groups[0].transform
         assert t.scale_x == pytest.approx(_LETTERBOX_S)
-        assert t.scale_x == pytest.approx(0.9718, abs=1e-4)
+        assert t.scale_x == pytest.approx(0.9727, abs=1e-4)
         assert t.offset_x == pytest.approx(0.0, abs=1e-9)
         assert t.offset_y == pytest.approx((_A6_H_PT - 5.5 * 72 * _LETTERBOX_S) / 2)
 
@@ -783,7 +784,7 @@ class TestPanelFit:
     def test_fill_extends_the_background_by_bleed_over_s_on_all_sides(self) -> None:
         commands = compile_card(_fit_card(_native_panel()), _fit_ctx("fill"))
         rect = _bg_rect(commands)
-        ext = 9.0 / _FILL_S
+        ext = _A6.bleed_pts / _FILL_S
         assert rect.x == pytest.approx(-ext)
         assert rect.y == pytest.approx(-ext)
         assert rect.width == pytest.approx(4.25 * 72 + 2 * ext)
@@ -792,7 +793,7 @@ class TestPanelFit:
     def test_letterbox_extends_only_the_edges_that_reach_the_trim(self) -> None:
         commands = compile_card(_fit_card(_native_panel()), _fit_ctx("letterbox"))
         rect = _bg_rect(commands)
-        ext = 9.0 / _LETTERBOX_S
+        ext = _A6.bleed_pts / _LETTERBOX_S
         assert rect.x == pytest.approx(-ext)
         assert rect.width == pytest.approx(4.25 * 72 + 2 * ext)
         assert rect.y == pytest.approx(0.0)

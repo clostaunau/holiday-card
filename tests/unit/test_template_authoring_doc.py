@@ -10,6 +10,9 @@ import pytest
 import yaml
 from PIL import Image
 
+from holiday_card.core.ai_assets import build_ai_request, build_panel_background_request
+from holiday_card.core.ai_providers import AIProvider
+from holiday_card.core.export_targets import get_target
 from holiday_card.core.models import Template
 from holiday_card.core.template_checks import check_template
 from holiday_card.core.templates import load_template_from_file
@@ -114,6 +117,32 @@ def test_font_table_lists_every_known_font_id() -> None:
     text = _GUIDE.read_text()
     listed = set(re.findall(r"`([A-Za-z]+(?:-[A-Za-z]+)?)`", text))
     assert known_font_ids() <= listed
+
+
+def test_documented_moo_a6_bake_sizes_match_the_code() -> None:
+    # #196: the sizes are computed, so the docs cannot keep a stale target size.
+    target = get_target("moo-a6")
+    assert target.geometry is not None
+    page = build_ai_request(
+        prompt="x",
+        trim_width_in=target.geometry.trim_width_in,
+        trim_height_in=target.geometry.trim_height_in,
+        bleed_in=target.geometry.bleed_in,
+        provider=AIProvider.OPENAI,
+        model="gpt-image-2",
+    )
+    panel = build_panel_background_request(
+        prompt="x", target=target, panel_width_in=4.25, panel_height_in=5.5,
+        provider=AIProvider.OPENAI, model="gpt-image-2",
+    )  # fmt: skip
+    # README writes `1×2`, the guide `1 × 2`: compare without whitespace.
+    readme, guide = (
+        re.sub(r"\s+", "", p.read_text()) for p in (_ROOT / "README.md", _GUIDE)
+    )
+    page_size = f"{page.width_px}×{page.height_px}px"
+    assert page_size in readme
+    assert page_size in guide
+    assert f"{panel.width_px}×{panel.height_px}px" in guide
 
 
 def test_guide_is_linked_from_readme_and_claude_md() -> None:
