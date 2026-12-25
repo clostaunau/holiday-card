@@ -371,6 +371,8 @@ panels:
         x: 0.5
         y: 4.0
         width: 3.25
+        box_top: 4.45
+        box_bottom: 0.65
         font_family: "Cormorant"  # editorial serif body, paired with Caveat cover
         font_size: 12
         alignment: left

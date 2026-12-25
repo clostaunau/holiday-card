@@ -23,6 +23,7 @@ here; the hidden ``create --debug-emit-ir`` flag prints the result.
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,7 +36,7 @@ from holiday_card.core.ai_provenance import (
     photo_slot_refusal,
     require_sidecar,
 )
-from holiday_card.core.errors import UnsupportedFeatureError
+from holiday_card.core.errors import TextOverflowError, UnsupportedFeatureError
 from holiday_card.core.flatten import Flattener, flatten_transparency
 from holiday_card.core.images import ImageSourceError, probe_image
 from holiday_card.core.imposition import impose_letter
@@ -51,7 +52,9 @@ from holiday_card.core.models import (
     FontStyle,
     ImageElement,
     Line,
+    OverflowStrategy,
     Panel,
+    PanelPosition,
     PatternFill,
     Rectangle,
     RectangleClipMask,
@@ -369,7 +372,10 @@ def _compile_panel(
             out.extend(emit(_compile_shape(element, panel), _element_label(panel, element)))
         elif kind == "text":
             assert isinstance(element, TextElement)  # narrowed via _flatten_and_sort
-            text_commands = _compile_text(_printable_copy(element, measurer), panel, measurer)
+            text_commands = _compile_text(
+                _printable_copy(element, measurer), panel, measurer,
+                where=f"{where_panel}/{element.id}",
+            )
             _require_drawn_glyphs(text_commands, f"{where_panel}/{element.id}", measurer)
             if fit is not None:
                 _warn_outside_safe_zone(
@@ -664,8 +670,42 @@ def _warn_outside_safe_zone(
     """
     margin = geometry.safe_margin_pts
     art = (margin, margin, geometry.trim_width_pts - margin, geometry.trim_height_pts - margin)
-    stack = [fit.to_matrix()]
-    overshoot = 0.0
+    overshoot = max(
+        (
+            max(art[0] - x0, art[1] - y0, x1 - art[2], y1 - art[3])
+            for _, (x0, y0, x1, y1) in _ink_boxes(commands, measurer, fit.to_matrix())
+        ),
+        default=0.0,
+    )
+    if overshoot > _INK_TOLERANCE_PT:
+        warnings.warn(
+            SafeZoneWarning(
+                f"{where}: text crosses the safe zone by {overshoot / 72:.3f}\" "
+                f"(keep text {geometry.safe_margin_in}\" inside the trim; the cutter "
+                f"may trim it)"
+            ),
+            stacklevel=2,
+        )
+
+
+_Matrix = tuple[float, float, float, float, float, float]
+_Box = tuple[float, float, float, float]  # x0, y0, x1, y1
+
+_INK_TOLERANCE_PT = 0.01
+
+
+def _ink_boxes(
+    commands: list[RenderCommand],
+    measurer: TextMeasurer,
+    outer: _Matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+) -> list[tuple[TextRun, _Box]]:
+    """Each visible run with its ink box: advance width × ascent / descent.
+
+    Boxes go through ``outer`` and any group in ``commands`` (text rotation);
+    a turned box is reported as its upright bounds.
+    """
+    boxes: list[tuple[TextRun, _Box]] = []
+    stack = [outer]
     for cmd in commands:
         if isinstance(cmd, BeginGroup):
             stack.append(_compose(stack[-1], cmd.transform.to_matrix()))
@@ -683,22 +723,19 @@ def _warn_outside_safe_zone(
             ]
             xs = [p[0] for p in corners]
             ys = [p[1] for p in corners]
-            overshoot = max(
-                overshoot,
-                art[0] - min(xs), art[1] - min(ys), max(xs) - art[2], max(ys) - art[3],
-            )
-    if overshoot > 0.01:
-        warnings.warn(
-            SafeZoneWarning(
-                f"{where}: text crosses the safe zone by {overshoot / 72:.3f}\" "
-                f"(keep text {geometry.safe_margin_in}\" inside the trim; the cutter "
-                f"may trim it)"
-            ),
-            stacklevel=2,
-        )
+            boxes.append((run, (min(xs), min(ys), max(xs), max(ys))))
+    return boxes
 
 
-_Matrix = tuple[float, float, float, float, float, float]
+def _ink_inside(inked: list[tuple[TextRun, _Box]], box: _Box, rise: float = 0.0) -> bool:
+    """True when every ink box, moved up by ``rise``, is inside ``box``."""
+    return all(
+        x0 >= box[0] - _INK_TOLERANCE_PT
+        and y0 + rise >= box[1] - _INK_TOLERANCE_PT
+        and x1 <= box[2] + _INK_TOLERANCE_PT
+        and y1 + rise <= box[3] + _INK_TOLERANCE_PT
+        for _, (x0, y0, x1, y1) in inked
+    )
 
 
 def _compose(outer: _Matrix, inner: _Matrix) -> _Matrix:
@@ -1499,8 +1536,210 @@ def _compile_text(
     text: TextElement,
     panel: Panel,
     measurer: TextMeasurer,
+    *,
+    where: str,
 ) -> list[RenderCommand]:
-    """Compile one text element, wrapping it in a rotation group if needed.
+    """Compile one text element, fitted to its box if it is an inside message.
+
+    Fitted: a letter or Markdown on any panel, and plain text on an inside
+    panel unless it asks for ``truncate`` (#199). ``where`` names the
+    element in the refusal.
+    """
+    commands = _lay_out_text(text, panel, measurer)
+    letter = text.letter_content is not None and not text.letter_content.is_empty()
+    inside = panel.position in (PanelPosition.INSIDE_LEFT, PanelPosition.INSIDE_RIGHT)
+    plain = not letter and text.rich_content is None
+    if plain and not (inside and text.overflow_strategy != OverflowStrategy.TRUNCATE):
+        return commands
+    return _fit_text(text, panel, commands, measurer, plain=plain, where=where)
+
+
+# Smallest size a message is shrunk to (N5), and the default margin of its box.
+_MIN_READABLE_PT = 9
+_BOX_MARGIN_IN = 0.5
+# Kept free beside a text that has no width of its own.
+_NO_WIDTH_MARGIN_IN = 0.25
+
+
+def _fit_text(
+    text: TextElement,
+    panel: Panel,
+    commands: list[RenderCommand],
+    measurer: TextMeasurer,
+    *,
+    plain: bool,
+    where: str,
+) -> list[RenderCommand]:
+    """Keep ``commands``, or start higher, or shrink, or raise (N3, #199).
+
+    ``commands`` is the element's normal layout. It is returned untouched
+    when no word was lost and its ink is inside the box (N4). Otherwise each
+    whole size down to the minimum is wrapped to the width, ignoring
+    ``max_lines``, and moved up (never down) until its last line is in the
+    box. Rotated text never moves and only has to stay on the panel.
+
+    Raises:
+        TextOverflowError: nothing fits at the smallest readable size.
+    """
+    inked = _ink_boxes(commands, measurer)
+    if not inked:
+        return commands
+
+    panel_x, panel_y = inches_to_points(panel.x), inches_to_points(panel.y)
+    panel_box = (
+        panel_x, panel_y,
+        panel_x + inches_to_points(panel.width), panel_y + inches_to_points(panel.height),
+    )
+    rotated = text.rotation != 0
+    limit_in = text.width or _room_beside_anchor(text, panel)
+    limit = inches_to_points(limit_in)
+    if rotated:
+        box = today = panel_box
+    else:
+        bottom, top = _vertical_box(text, panel, [run for run, _ in inked], measurer)
+        share = {"left": 0.0, "center": 0.5, "right": 1.0}[text.alignment.value]
+        left = inches_to_points(panel.x + text.x) - share * limit
+        box = (left, bottom, left + limit, top)
+        today = box if text.width else (panel_box[0], bottom, panel_box[2], top)
+
+    # Only plain text can lose words: to ``max_lines`` or an ellipsis.
+    complete = not plain or (
+        " ".join(run.text for run, _ in inked).split() == text.content.split()
+    )
+    if complete and _ink_inside(inked, today):
+        return commands
+
+    def lay_out(size: int) -> list[RenderCommand]:
+        resized = text.model_copy(update={
+            "font_size": size, "min_font_size": size,
+            "width": max(limit_in, 1e-6),  # 0 would mean "no width": one word per line
+            "overflow_strategy": OverflowStrategy.WRAP, "max_lines": None,
+        })
+        return _lay_out_text(resized, panel, measurer)
+
+    smallest = min(text.font_size, max(_MIN_READABLE_PT, text.min_font_size))
+    if limit_in > 0:
+        for size in range(text.font_size, smallest - 1, -1):
+            candidate = lay_out(size)
+            inked = _ink_boxes(candidate, measurer)
+            rise = 0.0 if rotated else max(0.0, box[1] - min(ink[1] for _, ink in inked))
+            if _ink_inside(inked, box, rise):
+                return _raise_text(candidate, rise)
+
+    if rotated:
+        reason = f"it runs off the panel when rotated {text.rotation:g} degrees"
+    else:
+        reason = _overflow_reason(_ink_boxes(lay_out(smallest), measurer), box, panel_y)
+    raise TextOverflowError(
+        f"text does not fit in {where}: at {smallest} pt {reason}. "
+        "Shorten it, or use a template with more room."
+    )
+
+
+def _room_beside_anchor(text: TextElement, panel: Panel) -> float:
+    """Inches a text with no width may use before it nears the panel edge."""
+    to_left = text.x - _NO_WIDTH_MARGIN_IN
+    to_right = panel.width - text.x - _NO_WIDTH_MARGIN_IN
+    room = {
+        "left": to_right, "center": 2 * min(to_left, to_right), "right": to_left,
+    }[text.alignment.value]
+    return max(0.0, room)
+
+
+def _vertical_box(
+    text: TextElement, panel: Panel, runs: list[TextRun], measurer: TextMeasurer
+) -> tuple[float, float]:
+    """The box's bottom and top in points.
+
+    An unset edge is 0.5" inside the panel, widened to hold a line at the
+    template's own ``y`` in every font ``runs`` use, so text that prints
+    today never moves for the margin alone (N4).
+    """
+    metrics = [
+        measurer.ascent_descent(font_id, text.font_size)
+        for font_id in {run.font_id for run in runs}
+    ]
+    baseline = inches_to_points(panel.y + text.y)
+    if text.box_bottom is not None:
+        bottom = inches_to_points(panel.y + text.box_bottom)
+    else:
+        bottom = min(
+            inches_to_points(panel.y + _BOX_MARGIN_IN),
+            baseline + min(descent for _, descent in metrics),
+        )
+    if text.box_top is not None:
+        top = inches_to_points(panel.y + text.box_top)
+    else:
+        top = max(
+            inches_to_points(panel.y + panel.height - _BOX_MARGIN_IN),
+            baseline + max(ascent for ascent, _ in metrics),
+        )
+    return bottom, top
+
+
+def _raise_text(commands: list[RenderCommand], rise: float) -> list[RenderCommand]:
+    if rise == 0:
+        return commands
+    return [
+        cmd.model_copy(update={"run": cmd.run.model_copy(update={
+            "origin": Point(x=cmd.run.origin.x, y=cmd.run.origin.y + rise),
+        })})
+        if isinstance(cmd, DrawText) else cmd
+        for cmd in commands
+    ]
+
+
+def _overflow_reason(
+    inked: list[tuple[TextRun, _Box]], box: _Box, panel_y: float
+) -> str:
+    """The measurement that failed, for a layout that does not fit ``box``."""
+    lines: dict[float, list[tuple[TextRun, _Box]]] = {}
+    for run, ink in inked:
+        lines.setdefault(run.origin.y, []).append((run, ink))
+    width, widest = max(
+        (
+            (max(ink[2] for _, ink in line) - min(ink[0] for _, ink in line),
+             "".join(run.text for run, _ in line).strip())
+            for line in lines.values()
+        ),
+        key=lambda measured: measured[0],
+    )
+    if width > box[2] - box[0] + _INK_TOLERANCE_PT:
+        if len(widest) > 40:
+            widest = widest[:37] + "..."
+        return (
+            f"a line is {_inches_up(width)} in wide and the space is "
+            f"{_inches_down(box[2] - box[0])} in: '{widest}'"
+        )
+    ink_top = max(ink[3] for _, ink in inked)
+    height = ink_top - min(ink[1] for _, ink in inked)
+    if height > box[3] - box[1] + _INK_TOLERANCE_PT:
+        return (
+            f"it is {_inches_up(height)} in tall and the space is "
+            f"{_inches_down(box[3] - box[1])} in"
+        )
+    # Short enough, but the template starts it above its own box.
+    return (
+        f"it reaches {_inches_up(ink_top - panel_y)} in and box_top is "
+        f"{_inches_down(box[3] - panel_y)} in"
+    )
+
+
+# A size rounds up and a space down, so a near miss never reads as equal.
+def _inches_up(points: float) -> str:
+    return f"{math.ceil(points / 7.2 - 1e-6) / 10:.1f}"
+
+
+def _inches_down(points: float) -> str:
+    return f"{math.floor(max(0.0, points) / 7.2 + 1e-6) / 10:.1f}"
+
+
+def _lay_out_text(
+    text: TextElement,
+    panel: Panel,
+    measurer: TextMeasurer,
+) -> list[RenderCommand]:
+    """Lay one text element out where it is, in a rotation group if needed.
 
     A non-zero ``text.rotation`` wraps the element's ``DrawText``
     commands in ``BeginGroup(Transform(...))`` / ``EndGroup`` pivoted at

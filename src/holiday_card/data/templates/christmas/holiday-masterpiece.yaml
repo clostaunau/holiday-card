@@ -290,6 +290,8 @@ panels:
         x: 0.75
         y: 3.5
         width: 2.75
+        box_top: 5.0
+        box_bottom: 1.7
         font_size: 11
         alignment: left
         overflow_strategy: wrap

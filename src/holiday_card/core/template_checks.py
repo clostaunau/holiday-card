@@ -98,6 +98,13 @@ def _check_bounds(template: Template) -> Iterable[TemplateProblem]:
                     f"text anchor ({text.x:g}, {text.y:g}) in is outside the "
                     f"{_panel_size(panel)} panel",
                 )
+            for edge in ("box_top", "box_bottom"):
+                height = getattr(text, edge)
+                if height is not None and height > panel.height + _EPSILON:
+                    yield TemplateProblem(
+                        f"{_element_path(panel, 'text_elements', index, text)}.{edge}",
+                        f"{edge} {height:g} in is above the {_panel_size(panel)} panel",
+                    )
         for index, shape in enumerate(panel.shape_elements):
             box = _shape_box(shape, panel)
             if not _inside(panel, box):
