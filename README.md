@@ -493,20 +493,15 @@ Guardrails that ship on by default (see
 This is the only list of open work. Where a line links to an issue, check
 the issue for its status.
 
-* `**bold**` in Cormorant and Playfair Display prints at regular weight in
-  PDF ([#194](https://github.com/clostaunau/holiday-card/issues/194))
-* An unfilled photo slot prints its grey placeholder with no warning
-  ([#195](https://github.com/clostaunau/holiday-card/issues/195))
-* The `moo-a6` bleed needs a dated source
-  ([#196](https://github.com/clostaunau/holiday-card/issues/196))
-* Characters the font lacks print as boxes
-  ([#197](https://github.com/clostaunau/holiday-card/issues/197))
-* Centred and right-aligned lines with mixed styles are laid out wrongly
-  ([#198](https://github.com/clostaunau/holiday-card/issues/198))
-* Long letters can lose text: they should fit or be refused
-  ([#199](https://github.com/clostaunau/holiday-card/issues/199))
-* Long cover lines can be cut short: they should fit or be refused
-  ([#200](https://github.com/clostaunau/holiday-card/issues/200))
+* A message line that holds only spaces is refused with an internal error
+  ([#213](https://github.com/clostaunau/holiday-card/issues/213))
+* In a custom template, inside text whose `width` runs past the panel edge
+  prints off the panel; `validate` reports it, `create` does not
+  ([#214](https://github.com/clostaunau/holiday-card/issues/214))
+* `ai-asset import`, for images made in other AI tools
+  ([#209](https://github.com/clostaunau/holiday-card/issues/209))
+* The tests can write to your real AI-consent file
+  ([#203](https://github.com/clostaunau/holiday-card/issues/203))
 * Six Christmas templates still use the default sans font:
   `christmas-festive-stripes`, `christmas-holiday-masterpiece`,
   `christmas-holly-wreath`, `christmas-metallic-ornaments`,
@@ -524,6 +519,7 @@ DIY craft). Read `docs/industry-review/` for the consensus and
 per-critic breakdowns; the Agreement and Leapfrog labels below come from
 it.
 
+* ✅ No damaged cards: text is fitted or refused, characters the font lacks are refused, unfilled photo slots warn, bold prints bold, and `moo-a6` uses MOO's published size
 * ✅ Bleed support + `Sheet/Trim/Bleed/Safe` abstraction (Agreement 2)
 * ✅ `--export-for` per-panel POD output (Leapfrog 1, slice 1)
 * ✅ Sentiment library + `--voice` (Leapfrog 2, slice 1)

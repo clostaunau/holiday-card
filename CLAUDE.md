@@ -1,6 +1,6 @@
 # holiday-card — Development Guidelines
 
-Last updated: 2026-12-24. Wave 2 architecture refactor is **complete**.
+Last updated: 2026-12-26. Wave 2 architecture refactor is **complete**.
 Of the five industry-panel leapfrogs, **L1 (POD prepress), L2-engineering
 (curated taste layer), L3 (AI imagery — authoring-time `ai-asset generate`
 in its narrow, hard-railed form), L4 (cards-as-code identity), and L5
@@ -96,6 +96,7 @@ src/holiday_card/
     text_utils.py       # Text measurement primitives
     text_fitting.py     # Overflow strategies (extracted Wave 2 Step 2a)
     text_measure.py     # TextMeasurer Protocol + default registry: the compiler's only font-metrics seam (#75)
+    printable_text.py   # normalize_text (NFC, invisible characters, spaces) + require_glyphs: refuse what the font lacks (#197)
     render_ir.py        # The 11-command IR (Wave 2 Step 1)
     compiler.py         # Card → list[RenderCommand] (Wave 2 Step 2b)
     export_targets.py   # Named print targets for --export-for
@@ -186,6 +187,7 @@ tests/
   ai_fixtures.py        # bake_fake_ai_asset: a real marked asset + sidecar, no network (#144)
   rasterize.py          # Shared pypdfium2 PDF rasterizer (conformance + visual gate)
   ast_imports.py        # The one AST import walker
+  letter_fixture.py     # The 143-word inside letter as Markdown, plain text and letter flags (#199)
 LICENSE                 # MIT
 scripts/                # Stand-alone helpers used by CI/Actions
                         #   render_changed_templates.py — powers .github/workflows/render-cards.yml
@@ -453,6 +455,26 @@ are under "Remaining gaps" above.
   checks live in `compiler.embedded_ai_assets` and `fill_photo_slots`,
   both through `ai_provenance.require_sidecar` (#144). Tests bake one with
   `tests/ai_fixtures.bake_fake_ai_asset`.
+- All text is fitted or refused by `_fit_text` in `core/compiler.py`
+  (`TextOverflowError`, exit 2), except plain text with
+  `overflow_strategy: truncate`. Text that fits must not move, and
+  `max_lines` never drops words. The compiler does not look for
+  obstacles: a greeting or message near art, a photo or a subtitle needs
+  `box_top` / `box_bottom` (#199, #200).
+- A new curated sentiment or template changes the counts in
+  `tests/unit/test_cover_lines_fit.py` (#200).
+- A `TextMeasurer` fake needs `missing_glyphs` (return `()` for "draws
+  everything"). A new text surface must also be added to
+  `_printable_copy`, which normalizes text before layout (#197).
+- Runs on a mixed-style Markdown line are always `align="left"` in the IR;
+  only a one-run line carries the element's `align` (#198).
+- A new font file needs a unique ReportLab face name
+  (`font_registry._try_register` sets it): ReportLab silently reuses the
+  first face with the same PostScript name (#194).
+- Regenerating `placeholder-photo.jpg` means adding its SHA-256 to
+  `PLACEHOLDER_PHOTO_SHA256` in `core/images.py`. The unfilled-slot
+  warning belongs in `CardGenerator.generate()`, or `preview` and the
+  gallery build start warning (#195).
 
 ## Engineering log
 
@@ -505,10 +527,11 @@ the panel has already weighed in on most of the obvious moves.
 - **Audience: stay Tyler-first** (engineer-using-the-CLI). Sandy
   (the DIY-crafter persona) is well-served by Canva/Cricut. Don't
   pivot to a Canva-clone.
-- **Sequencing: leapfrogs before features.** Bleed/CMYK, illustrator
-  commission, and sentiment library all came BEFORE AI imagery — which
-  is why L1 + L2-engineering shipped first and L3 only landed once they
-  were in place. Hold the same line for any future big feature.
+- **Sequencing: leapfrogs before features.** Bleed/CMYK and the
+  sentiment library came BEFORE AI imagery — which is why L1 +
+  L2-engineering shipped first and L3 only landed once they were in
+  place. The illustrator commission has not happened (see the README's
+  open work). Hold the same line for any future big feature.
 - **Hard rails on AI imagery (now enforced in code):** sympathy /
   bereavement / religious iconography / photo-card slots / recognizable
   likenesses default to refuse with a `--i-know-what-im-doing` override.

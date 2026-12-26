@@ -1845,7 +1845,7 @@
             }
           ],
           "default": null,
-          "description": "Lowest edge of the space inside text and letters may use, in inches from the panel bottom (None = 0.5, or lower if the first line is). Ignored for rotated text.",
+          "description": "Lowest edge of the space the text may use, in inches from the panel bottom (None = 0.5, or lower if the first line is). Ignored for rotated text.",
           "title": "Box Bottom"
         },
         "box_top": {
@@ -1859,7 +1859,7 @@
             }
           ],
           "default": null,
-          "description": "Highest edge of the space inside text and letters may use, in inches from the panel bottom (None = 0.5 below the panel top, or higher if the first line is). Ignored for rotated text.",
+          "description": "Highest edge of the space the text may use, in inches from the panel bottom (None = 0.5 below the panel top, or higher if the first line is). Ignored for rotated text.",
           "title": "Box Top"
         },
         "color": {

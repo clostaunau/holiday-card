@@ -122,8 +122,8 @@ class TestBounds:
         _message(data).update(x=x, width=width, alignment=alignment)
         assert _check(data) == []
 
-    def test_width_of_front_text_is_not_checked_yet(self) -> None:
-        # Covers are #200: change this test when it lands.
+    def test_width_of_front_text_is_left_to_the_compiler(self) -> None:
+        # Cover text is kept inside the panel edges when it is laid out (#200).
         data = _classic_data()
         _greeting(data).update(x=2.5, width=3.25, alignment="left")
         assert _check(data) == []
