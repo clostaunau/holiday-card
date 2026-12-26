@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from holiday_card.core.ai_provenance import default_consent_path
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _PROBE = "HOLIDAY_CARD_ISOLATION_PROBE"
 _KEYS = ("OPENAI_API_KEY", "OPENROUTER_API_KEY")
@@ -66,6 +68,22 @@ def test_loopback_connect_is_allowed() -> None:
         server.server_close()
 
 
+def test_config_home_is_not_the_users() -> None:
+    # A test that accepts the AI terms must not record consent for the developer (#203).
+    assert os.environ.get("XDG_CONFIG_HOME")
+    assert not default_consent_path().is_relative_to(Path.home() / ".config")
+
+
+def test_an_exported_config_home_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("HOLIDAY_CARD_USERS_CONFIG", str(tmp_path))
+    result = _run_probe("test_probe_config_home_is_replaced")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 passed" in result.stdout
+
+
 def _run_probe(name: str) -> subprocess.CompletedProcess[str]:
     env = {
         **os.environ,
@@ -101,6 +119,11 @@ def test_live_ai_marker_keeps_keys_and_network() -> None:
 @_probe_only
 def test_probe_env_has_no_ai_keys() -> None:
     assert [k for k in _KEYS if k in os.environ] == []
+
+
+@_probe_only
+def test_probe_config_home_is_replaced() -> None:
+    assert os.environ["XDG_CONFIG_HOME"] != os.environ["HOLIDAY_CARD_USERS_CONFIG"]
 
 
 @_probe_only
