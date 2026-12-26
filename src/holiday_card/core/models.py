@@ -697,14 +697,14 @@ class TextElement(BaseModel):
     box_top: float | None = Field(
         default=None,
         ge=0.0,
-        description="Highest edge of the space inside text and letters may use, in inches "
+        description="Highest edge of the space the text may use, in inches "
         "from the panel bottom (None = 0.5 below the panel top, or higher if the first line "
         "is). Ignored for rotated text.",
     )
     box_bottom: float | None = Field(
         default=None,
         ge=0.0,
-        description="Lowest edge of the space inside text and letters may use, in inches "
+        description="Lowest edge of the space the text may use, in inches "
         "from the panel bottom (None = 0.5, or lower if the first line is). Ignored for "
         "rotated text.",
     )

@@ -2,6 +2,138 @@
 
 ## Unreleased
 
+### Inside letters fit, or are refused
+
+A long `--inside-message`, `--inside-message-md` or letter (`--salutation`,
+`--signoff`, `--signature`, `--ps`) could run off the panel, print over a
+photo or lose its last words, and still exit 0. Inside text now stays where
+the template puts it when it fits, otherwise starts higher, otherwise shrinks
+to no less than 9 pt. If it still does not fit, `create` and `preview` exit 2,
+name the element and the space available, and write no file. Messages that
+already printed correctly do not move. (#199)
+
+- `max_lines` no longer removes words from inside text.
+- Template authors: new optional `box_top` and `box_bottom` on text elements
+  keep a message clear of art and photos. `validate` reports default text that
+  does not fit, box edges above the panel, and inside text whose `width`
+  crosses the panel edge. Keep `width` on the panel: `create` does not check
+  it.
+- `christmas-photo-ornament` has room for only a few inside lines and now
+  refuses longer letters instead of printing them over the photo.
+
+### Cover greetings are never cut off
+
+- A cover greeting that is too long for its template is now wrapped onto
+  balanced lines, moved up and shrunk as far as the template allows. Before,
+  it could lose its last words to "...", print over the subtitle or art, or
+  run off the panel, with exit code 0. This also happened with 33 combinations
+  of the tool's own `--voice` greetings and templates; all of them now print
+  in full.
+- A greeting that still does not fit is refused: `create` and `preview` exit
+  2, name the element and the space available, and write no file.
+- Greetings that already fitted do not move.
+- Template authors: `box_top` and `box_bottom` now apply to cover text too,
+  `max_lines` never drops words, and only `overflow_strategy: truncate` prints
+  an ellipsis. `holiday-card validate` now reports default cover text that
+  cannot fit its panel, so a custom template that used to pass may now be
+  refused. (#200)
+
+### Characters the font cannot draw are refused
+
+A card whose text contains a character its font lacks used to print a box, or
+nothing at all, and still exit 0. `create` and `preview` now exit 2, name each
+character and the font, and write no file:
+
+```text
+Error: font 'PlayfairDisplay' cannot draw '🎄' (U+1F384 CHRISTMAS TREE) in christmas-classic/front/greeting. Emoji are not supported; remove or replace the character.
+```
+
+`holiday-card validate` reports the same problem in your own templates. The
+check uses the font that draws the text, so `--signature Ω` works in the
+default font but not with `--signature-font Caveat`.
+
+Some text is now repaired instead of printing wrong:
+
+- Accents typed as separate characters are joined to their letter, so `José`
+  prints correctly however it was typed. An accent with no precomposed letter
+  is refused.
+- Invisible characters (zero-width spaces and joiners, soft hyphens, variation
+  selectors) are removed.
+- Tabs, and special spaces the font lacks, become plain spaces.
+
+Two side effects: precomposed Hebrew letters with points (U+FB1D to U+FB4E)
+are now refused, and a few characters are replaced by their Unicode
+equivalent, such as the ohm sign by the Greek omega. (#197)
+
+### Bold Cormorant and Playfair Display print bold
+
+`**bold**` and `***bold italic***` text in these two families came out as
+regular weight in every PDF, including `--export-for moo-a6` files, although
+the PNG preview showed real bold. PDFs now embed the bold fonts the project
+ships. If you have already exported a card with bold text in one of these
+fonts, export it again before printing. (#194)
+
+- Text that follows a bold passage in these fonts moves slightly in PDF, SVG
+  and PNG, because it is now measured with the right font. A long bold passage
+  may wrap differently. The shipped templates look the same as before.
+- `pdffonts` now lists most curated fonts under their holiday-card names, for
+  example `PlayfairDisplay` instead of `PlayfairDisplay-Regular`.
+
+### Mixed bold and italic lines in Markdown letters print correctly
+
+With `--inside-message-md`, a line that mixes styles is now laid out as one
+line (#198):
+
+- On centred and right-aligned messages (for example
+  `christmas-photo-ornament`), bold and italic words no longer print on top of
+  their neighbours.
+- `*March*.` prints as "March." rather than "March .", and the full stop never
+  wraps to the next line alone.
+- SVG output keeps the space next to a styled word. It also keeps double
+  spaces in any text, as the PDF already did.
+
+Lines in a single style do not move. Left-aligned lines whose styles change
+only at spaces do not move either.
+
+### `create` warns when a photo slot still holds the placeholder
+
+If you forget `-i/--image` on a photo template, or give fewer photos than it
+has slots, `create` now says so on stderr:
+
+```text
+Warning: placeholder image still in photo slot(s): photo-3, photo-4, photo-5. Add your photos with -i/--image, repeated once per slot in order (photo, photo-2, …)
+```
+
+The file is still written and the exit code is still 0. The warning appears
+once per command for every format and `--export-for` target. `preview` does
+not warn. The README also now says correctly that a photo fills its slot and
+is cropped to the slot's shape. (#195)
+
+### `--export-for moo-a6` uses MOO's published size
+
+Each panel is a 105 x 148 mm trim with 2 mm bleed, so the PDF page is 109 x
+152 mm (MOO's UK design guidelines, read 2026-12-24; MOO's US site gives 107
+mm for the width). It was 4.13 x 5.83 in with a 0.125 in bleed, about 2.3 mm
+too wide and 2.4 mm too tall. Re-export any `moo-a6` files you have not sent
+to print yet. We have not placed a test order with MOO. (#196)
+
+AI images baked for `moo-a6` change size to match: 1288 x 1796 px for a page
+and 1398 x 1796 px with `--for-panel-background`. Images you already baked
+keep working. `letter` and `per-panel-pdf` are unchanged.
+
+### Install from git, and corrected README claims
+
+- **Install from git.** `holiday-card` is not on PyPI yet, so `pipx install
+  holiday-card` never worked. The README, the gallery and the missing-key and
+  missing-extra messages for OpenAI now give a command that installs from
+  GitHub: `pipx install "git+https://github.com/clostaunau/holiday-card.git"`.
+  You need git and Python 3.11 or newer.
+- **Corrected README claims.** MOO has not confirmed the `moo-a6` files; this
+  repo's own PDF/X-1a preflight checks them in CI. 15 of the 21 templates use
+  the curated fonts, not all of them.
+- **One list of open work.** The README's "Open work" section is now the only
+  one, with links to the issues.
+
 ### `ai-asset generate --transparent` (motifs)
 
 `--transparent` bakes a motif (a sprig, an ornament, a border corner) as an
@@ -15,7 +147,7 @@ a transparent background, and the error names the models that do. **One
 model offers it: `--provider openrouter --model
 openai/gpt-image-2.5-sunburst`** (#179), enabled only after a live call
 returned a real RGBA PNG. Like `gpt-image-2` it outputs 1152 × 1536 at 3:4,
-so a `moo-a6` motif warns at 252.6 PPI, and it has no `--max-cost` bound.
+so a `moo-a6` motif warns at 256.6 PPI, and it has no `--max-cost` bound.
 Direct OpenAI (`--provider openai`) still refuses `--transparent`. If a model ignores the request and returns an opaque image,
 the bake exits 7 and writes nothing. It never falls back to opaque.
 
@@ -52,10 +184,10 @@ When Gemini on OpenRouter blocks a prompt through content moderation (HTTP
 
 Bakes an image sized for a panel `background_image` rather than the whole
 page: the panel as `--export-for` places it (on `moo-a6`, scaled 1.06 to
-fill the A6 trim, plus bleed) at 300 PPI. On `moo-a6` that is 1427 × 1824
+fill the A6 trim, plus bleed) at 300 PPI. On `moo-a6` that is 1398 × 1796
 px, which prints without a resolution warning on `moo-a6` and on `letter`.
 `--panel-size WxH` (inches) sizes a panel other than the 4.25 × 5.5
-quarter-fold one. Without the flag the bake is unchanged (1314 × 1824 on
+quarter-fold one. Without the flag the bake is the page size (1288 × 1796 on
 `moo-a6`). The sidecar now records `purpose` (`page` or
 `panel_background`) and `export_target`.
 
