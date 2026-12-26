@@ -493,15 +493,8 @@ Guardrails that ship on by default (see
 This is the only list of open work. Where a line links to an issue, check
 the issue for its status.
 
-* A message line that holds only spaces is refused with an internal error
-  ([#213](https://github.com/clostaunau/holiday-card/issues/213))
-* In a custom template, inside text whose `width` runs past the panel edge
-  prints off the panel; `validate` reports it, `create` does not
-  ([#214](https://github.com/clostaunau/holiday-card/issues/214))
 * `ai-asset import`, for images made in other AI tools
   ([#209](https://github.com/clostaunau/holiday-card/issues/209))
-* The tests can write to your real AI-consent file
-  ([#203](https://github.com/clostaunau/holiday-card/issues/203))
 * Six Christmas templates still use the default sans font:
   `christmas-festive-stripes`, `christmas-holiday-masterpiece`,
   `christmas-holly-wreath`, `christmas-metallic-ornaments`,

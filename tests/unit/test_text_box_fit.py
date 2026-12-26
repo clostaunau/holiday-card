@@ -584,9 +584,14 @@ def test_every_target_gets_the_same_lines_and_size() -> None:
 
 @pytest.mark.parametrize("template", [t["id"] for t in discover_templates()])
 def test_line_of_only_spaces_prints_like_an_empty_line(template: str) -> None:
-    spaces = _bundled(template, inside_message="Hello\n   \nWorld")
-    assert _words(spaces) == ["Hello", "World"]
-    assert spaces == _bundled(template, inside_message="Hello\n\nWorld")
+    # Every panel: the message goes on whichever inside panel the template uses.
+    def commands(message: str) -> list[RenderCommand]:
+        return compile_card(build_card(CardRequest(template=template, inside_message=message)))
+
+    spaces = commands("Hello\n   \nWorld")
+    drawn = [c.run.text for c in spaces if isinstance(c, DrawText)]
+    assert {"Hello", "World"} <= set(drawn)
+    assert spaces == commands("Hello\n\nWorld")
 
 
 @pytest.mark.parametrize("width", [3.25, None], ids=["width", "no-width"])
@@ -632,7 +637,7 @@ def test_text_past_the_panel_side_is_refused(
 
 def test_text_shrunk_to_its_height_is_still_checked_against_the_sides() -> None:
     with pytest.raises(TextOverflowError, match="past the panel's right edge"):
-        _commands(_text(_paragraph(60), x=0.6, width=6.0))
+        _commands(_text(_paragraph(40), x=0.6, y=1.0, width=6.0))
 
 
 def test_width_past_the_panel_is_fine_when_the_lines_fit() -> None:

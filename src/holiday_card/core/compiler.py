@@ -1541,15 +1541,49 @@ def _compile_text(
 ) -> list[RenderCommand]:
     """Compile one text element, fitted to its box or refused.
 
-    Only plain text that asks for ``truncate`` is left as laid out (#199,
-    #200). ``where`` names the element in the refusal.
+    Only plain text that asks for ``truncate`` is not fitted (#199, #200).
+    No text may cross the panel's sides (#214). ``where`` names the element
+    in the refusal.
     """
     commands = _lay_out_text(text, panel, measurer)
     letter = text.letter_content is not None and not text.letter_content.is_empty()
     plain = not letter and text.rich_content is None
-    if plain and text.overflow_strategy == OverflowStrategy.TRUNCATE:
-        return commands
-    return _fit_text(text, panel, commands, measurer, plain=plain, where=where)
+    if not (plain and text.overflow_strategy == OverflowStrategy.TRUNCATE):
+        commands = _fit_text(text, panel, commands, measurer, plain=plain, where=where)
+    _require_inside_panel_sides(text, panel, commands, measurer, where=where)
+    return commands
+
+
+def _require_inside_panel_sides(
+    text: TextElement,
+    panel: Panel,
+    commands: list[RenderCommand],
+    measurer: TextMeasurer,
+    *,
+    where: str,
+) -> None:
+    """Refuse text drawn past the panel's left or right edge (#214).
+
+    Text wraps to its authored ``width``, which a template can set wider than
+    the panel. Lines that still end on the panel are fine.
+    """
+    inks = [ink for _, ink in _ink_boxes(commands, measurer)]
+    if not inks:
+        return
+    past = {
+        "left": inches_to_points(panel.x) - min(ink[0] for ink in inks),
+        "right": max(ink[2] for ink in inks) - inches_to_points(panel.x + panel.width),
+    }
+    side = max(past, key=lambda edge: past[edge])
+    if past[side] <= _INK_TOLERANCE_PT:
+        return
+    fix = "Shorten it, or move the element's x."
+    if text.width:
+        fix = f"Reduce the element's width ({text.width:g} in) or move its x."
+    raise TextOverflowError(
+        f"text does not fit in {where}: it runs {_inches_up(past[side])} in past "
+        f"the panel's {side} edge. {fix}"
+    )
 
 
 # Smallest size a letter is shrunk to (N5), and the default margin of a text box.
@@ -1627,12 +1661,8 @@ def _fit_text(
     if complete and _ink_inside(inked, today):
         return commands
 
-    # Wrapping cannot take a line of only spaces; it prints like an empty one.
-    content = "\n".join(line if line.strip() else "" for line in text.content.split("\n"))
-
     def lay_out(size: int, width_in: float = limit_in) -> list[RenderCommand]:
         resized = text.model_copy(update={
-            "content": content,
             "font_size": size, "min_font_size": size,
             "width": max(width_in, 1e-6),  # 0 would mean "no width": one word per line
             "overflow_strategy": OverflowStrategy.WRAP, "max_lines": None,
@@ -1844,15 +1874,16 @@ def _compile_text_body(
     if text.rich_content is not None:
         return _compile_rich_text(text, panel, measurer)
 
-    if not text.content:
+    if not text.content.strip():
         return []  # blank-inside
 
     font_id = _styled_font_id(text)
     color = _color_to_rgba(text.color) if text.color else RGBA(r=0, g=0, b=0)
     align = text.alignment.value  # already "left"/"center"/"right" by enum
 
-    # Hard line breaks first; width-based wrapping happens per-segment.
-    hard_segments = text.content.split("\n")
+    # Hard line breaks first; width-based wrapping happens per-segment. A line
+    # of only spaces is an empty line: wrapping returns nothing for it (#213).
+    hard_segments = [line if line.strip() else "" for line in text.content.split("\n")]
 
     if text.width:
         final_size = text.font_size

@@ -6,6 +6,24 @@ regenerated on purpose, and which tests guard it. Moved out of
 limit). New entries go at the top of this file; `CLAUDE.md` gets at
 most a one-line pointer. User-facing notes belong in `RELEASE_NOTES.md`.
 
+- **2026-12-26 — follow-ups to "No damaged cards" (#203, #213, #214)**:
+  - **#213.** `_compile_text_body` treats a line of only spaces as an empty
+    line, on every panel and strategy, and text of only spaces draws nothing.
+    `_fit_text` no longer needs its own copy of that rule.
+  - **#214.** `_compile_text` refuses any text whose ink crosses its panel's
+    left or right edge (`TextOverflowError`, exit 2): plain, Markdown and
+    letters. The issue asked for inside text; the check also covers
+    `overflow_strategy: truncate` on covers, the one cover text `_fit_text`
+    leaves alone. It refuses rather than rewraps, because the template is
+    wrong. A `width` past the edge is fine while the drawn lines fit.
+  - **#203.** `tests/conftest.py` points `XDG_CONFIG_HOME`, like
+    `XDG_DATA_HOME`, at a temporary directory.
+  - **Fixtures.** Two rich-text tests drew left- and right-aligned lines off
+    their own panel; one now uses a narrower text, the other a wider panel.
+  - **Regenerated.** Nothing. All 21 templates compile to the same IR.
+  - **Guarded by.** `tests/unit/test_text_box_fit.py`,
+    `tests/integration/test_letter_fit.py`, `tests/unit/test_test_isolation.py`.
+
 - **2026-12-26 — "No damaged cards" closed out (tracker #201)**: #192-#200
   landed as PRs #202, #204-#208 and #210-#212; the spec is
   `docs/specs/2026-12-24-no-damaged-cards.md`.

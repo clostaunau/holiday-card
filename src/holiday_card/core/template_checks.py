@@ -108,7 +108,8 @@ def _check_bounds(template: Template) -> Iterable[TemplateProblem]:
                         f"{_element_path(panel, 'text_elements', index, text)}.{edge}",
                         f"{edge} {height:g} in is above the {_panel_size(panel)} panel",
                     )
-            # The compiler trusts an authored width, so text can wrap off the panel.
+            # The compiler refuses only text that is drawn off the panel (#214); a
+            # longer message would be, so a width past the edge is reported here.
             inside = panel.position in (PanelPosition.INSIDE_LEFT, PanelPosition.INSIDE_RIGHT)
             if inside and text.width and not text.rotation:
                 share = {"left": 0.0, "center": 0.5, "right": 1.0}[text.alignment.value]

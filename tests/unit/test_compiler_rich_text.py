@@ -80,7 +80,7 @@ def _joined(lines: list[list[TextRun]]) -> list[str]:
     return ["".join(run.text for run in line) for line in lines]
 
 
-@pytest.mark.parametrize("width", [3.25, 1.5, None])
+@pytest.mark.parametrize("width", [2.0, 1.5, None])
 @pytest.mark.parametrize("alignment", _ALIGNMENTS)
 def test_run_boxes_abut_and_line_sits_on_its_anchor(alignment: str, width: float | None) -> None:
     lines = _lines(_LONG, alignment=TextAlignment(alignment), width=width)
