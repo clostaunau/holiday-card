@@ -11,7 +11,7 @@ never resizes the picture. The first import asks for its own one-time consent.
 A picture you do not import is still treated as ordinary art. (#209)
 
 Sidecars gain `origin`, `source_tool`, `source_name` and `source_sha256`.
-Existing sidecars load unchanged.
+Existing sidecars load unchanged; an older holiday-card refuses the new ones.
 
 ### Inside letters fit, or are refused
 

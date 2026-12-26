@@ -98,8 +98,17 @@ def check_import_arguments(
         if not _is_https_url(url):
             raise ImportArgumentError(f"--terms-url {url!r} is not an https:// address")
 
+    try:
+        _check_paths(source, out_path)
+    except OSError as e:  # e.g. a name that is too long, or a directory that is off limits
+        raise ImportArgumentError(f"{e.filename or source}: {e.strerror or e}") from e
+
+
+def _check_paths(source: Path, out_path: Path) -> None:
     if not source.is_file():
         raise ImportArgumentError(f"{source} is not a file")
+    if "\\" in source.name:  # the sidecar records a basename that is safe on every system
+        raise ImportArgumentError(f"rename {source}: its name contains a backslash")
     if out_path.exists() and out_path.samefile(source):
         raise ImportArgumentError(
             f"--output is the same file as the source {source}; choose a new name"
@@ -109,7 +118,8 @@ def check_import_arguments(
     for path in (out_path, sidecar_path_for(out_path)):
         if os.path.lexists(path):  # a dangling symlink too: writing would follow it
             raise ImportArgumentError(f"{path} already exists; choose a new --output")
-    if sidecar_path_for(source).exists():
+    # The real file's sidecar: a link does not hide what it points at.
+    if sidecar_path_for(source.resolve()).exists() or sidecar_path_for(source).exists():
         raise _already_an_asset(source)
 
 
@@ -204,11 +214,14 @@ def _already_an_asset(source: Path) -> ImportArgumentError:
 
 
 def _read_capped(source: Path) -> bytes:
-    if source.stat().st_size <= MAX_IMAGE_BYTES:
-        with source.open("rb") as f:
-            data = f.read(MAX_IMAGE_BYTES + 1)  # the file may have grown since
-        if len(data) <= MAX_IMAGE_BYTES:
-            return data
+    try:
+        if source.stat().st_size <= MAX_IMAGE_BYTES:
+            with source.open("rb") as f:
+                data = f.read(MAX_IMAGE_BYTES + 1)  # the file may have grown since
+            if len(data) <= MAX_IMAGE_BYTES:
+                return data
+    except OSError as e:
+        raise ImagePayloadError(f"the file cannot be read: {e.strerror or e}") from e
     raise ImagePayloadError(
         f"{source.name} is over the {MAX_IMAGE_BYTES / 1024 / 1024:g} MB limit"
     )
@@ -220,6 +233,8 @@ def _open_as_srgb(data: bytes, source: Path) -> tuple[Image.Image, ImageMediaTyp
         opened.load()
         marked = AI_MARKER_KEY in getattr(opened, "text", {})
         icc_profile = opened.info.get("icc_profile")
+        if "icc_profile" in opened.info and not icc_profile:
+            raise _unreadable_profile()  # damaged or incomplete: Pillow reports it as None
         img = _to_srgb(_upright(opened), icc_profile)
     if marked:  # raised out here: checked_image maps any ValueError to a decode failure
         raise _already_an_asset(source)
@@ -236,6 +251,12 @@ def _upright(img: Image.Image) -> Image.Image:
         return ImageOps.exif_transpose(img)
     except Exception as e:  # malformed EXIF fails in many ways (struct, type, key errors)
         raise ImagePayloadError("the image has unreadable EXIF orientation data") from e
+
+
+def _unreadable_profile() -> ImagePayloadError:
+    return ImagePayloadError(
+        "the image's embedded colour profile cannot be read; export it as sRGB"
+    )
 
 
 def _to_srgb(img: Image.Image, icc_profile: bytes | None) -> Image.Image:
@@ -257,16 +278,17 @@ def _to_srgb(img: Image.Image, icc_profile: bytes | None) -> Image.Image:
         )
     if icc_profile:
         try:
+            profile = ImageCms.ImageCmsProfile(io.BytesIO(icc_profile))
+            if colour.mode == "L" and profile.profile.xcolor_space.strip() == "RGB":
+                colour = colour.convert("RGB")  # a grey copy keeps the original's RGB profile
             colour = ImageCms.profileToProfile(
                 colour,
-                ImageCms.ImageCmsProfile(io.BytesIO(icc_profile)),
+                profile,
                 ImageCms.createProfile("sRGB"),
                 outputMode="RGB",
             ) or colour
         except (ImageCms.PyCMSError, OSError, ValueError, TypeError) as e:
-            raise ImagePayloadError(
-                "the image's embedded colour profile cannot be read; export it as sRGB"
-            ) from e
+            raise _unreadable_profile() from e
     result = colour.convert("RGB")
     if alpha is not None:
         result.putalpha(alpha)

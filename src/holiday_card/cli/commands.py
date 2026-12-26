@@ -1452,7 +1452,7 @@ def ai_asset_import(
     except ValueError as e:
         typer.secho(f"Error: unknown occasion {occasion!r}.", fg=typer.colors.RED, err=True)
         raise typer.Exit(ExitCode.USAGE) from e
-    # Usage errors come before consent, so they never record it as a side effect.
+    # Argument errors come before consent, so they never record it as a side effect.
     try:
         check_import_arguments(
             source=source, out_path=output, tool=tool, model=model, prompt=prompt,
@@ -1464,7 +1464,11 @@ def ai_asset_import(
 
     consent_path = default_consent_path()
     if not has_consented(consent_path, IMPORT_CONSENT) and accept_ai_terms:
-        record_consent(consent_path, IMPORT_CONSENT)
+        try:
+            record_consent(consent_path, IMPORT_CONSENT)
+        except OSError as e:
+            typer.secho(f"Error: cannot write {consent_path}: {e}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(ExitCode.ENVIRONMENT) from e
         typer.echo(import_consent_notice(path=consent_path))
     if i_know_what_im_doing and has_consented(consent_path, IMPORT_CONSENT):
         _warn_overridden_rails(evaluate_rails(occasion_enum, prompt))
@@ -1496,8 +1500,12 @@ def ai_asset_import(
         _report_rail_refusal(e.violations)
         raise typer.Exit(ExitCode.RAIL_REFUSED) from e
     except (ImportArgumentError, ImagePayloadError) as e:
-        typer.secho(f"Error: {source}: {e}", fg=typer.colors.RED, err=True)
+        where = f"{source}: " if isinstance(e, ImagePayloadError) else ""
+        typer.secho(f"Error: {where}{e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(ExitCode.USAGE) from e
+    except PermissionError as e:
+        typer.secho(f"Error: cannot write {output}: {e}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(ExitCode.ENVIRONMENT) from e
     except (typer.Exit, BrokenPipeError):
         raise
     except Exception as e:

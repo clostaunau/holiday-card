@@ -21,7 +21,9 @@ most a one-line pointer. User-facing notes belong in `RELEASE_NOTES.md`.
     dropped, because `moo-a6` reads any alpha channel as translucent. Refused:
     an unreadable profile, CMYK without a profile, 16-bit greyscale.
   - **Shared with `generate`.** `checked_image` (was `_checked_image`) and
-    `save_marked_png` in `core/ai_assets.py`; `generate`'s output is unchanged.
+    `save_marked_png` in `core/ai_assets.py`. The PNG `generate` writes is
+    byte-identical; its sidecar gains the four new keys, so a sidecar written
+    by this version does not load in an older one.
   - **Guarded by.** `tests/unit/test_ai_import.py`,
     `tests/unit/test_ai_provenance.py`,
     `tests/integration/test_ai_asset_import_cli.py`;

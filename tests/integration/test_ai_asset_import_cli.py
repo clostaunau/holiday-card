@@ -214,3 +214,12 @@ def test_generate_still_offers_only_its_own_providers() -> None:
     from holiday_card.core.ai_providers import AIProvider
 
     assert [p.value for p in AIProvider] == ["openai", "openrouter"]
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root can read")
+def test_a_source_that_cannot_be_read_exits_2() -> None:
+    Path("village.png").chmod(0)
+    result = _import()
+    assert result.exit_code == 2, _plain(result)
+    assert "readable" in _plain(result)
+    assert not ART.parent.exists()
