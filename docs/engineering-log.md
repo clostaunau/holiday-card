@@ -6,6 +6,27 @@ regenerated on purpose, and which tests guard it. Moved out of
 limit). New entries go at the top of this file; `CLAUDE.md` gets at
 most a one-line pointer. User-facing notes belong in `RELEASE_NOTES.md`.
 
+- **2026-12-26 — `ai-asset import` (issue #209)**:
+  - **Owner decisions.** Any tool is accepted (terms stay `UNREVIEWED`);
+    consent is separate, under the key `imported`; undeclared pictures are
+    unchanged, because they cannot be detected.
+  - **What.** `core/ai_import.py`. Order: arguments, consent, rails, decode,
+    write. Refusals write nothing, and a failed write removes what it wrote.
+  - **Sidecar.** `LicenseRecord` gains `origin`, `source_tool`, `source_name`
+    and `source_sha256`; `provider` may be `None` only for an import (a model
+    validator pairs them). `AIProvider` has no new member: it lists what
+    `generate` can call.
+  - **Pixels.** EXIF orientation applied, an embedded ICC profile converted to
+    sRGB, nothing resampled. An alpha channel with every pixel opaque is
+    dropped, because `moo-a6` reads any alpha channel as translucent. Refused:
+    an unreadable profile, CMYK without a profile, 16-bit greyscale.
+  - **Shared with `generate`.** `checked_image` (was `_checked_image`) and
+    `save_marked_png` in `core/ai_assets.py`; `generate`'s output is unchanged.
+  - **Guarded by.** `tests/unit/test_ai_import.py`,
+    `tests/unit/test_ai_provenance.py`,
+    `tests/integration/test_ai_asset_import_cli.py`;
+    `tests/icc_fixtures.py` builds a Display P3 profile.
+
 - **2026-12-26 — follow-ups to "No damaged cards" (#203, #213, #214)**:
   - **#213.** `_compile_text_body` treats a line of only spaces as an empty
     line, on every panel and strategy, and text of only spaces draws nothing.

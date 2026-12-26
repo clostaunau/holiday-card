@@ -19,10 +19,11 @@ from pydantic import ValidationError
 
 from holiday_card.core.ai_provenance import (
     IMPORT_CONSENT,
-    import_consent_notice,
     LicenseRecord,
+    ai_disclosure_label,
     consent_notice,
     has_consented,
+    import_consent_notice,
     read_sidecar,
     record_consent,
     sidecar_path_for,

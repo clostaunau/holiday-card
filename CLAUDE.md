@@ -120,6 +120,8 @@ src/holiday_card/
     ai_assets.py        # L3 POD-aware sizing, MODEL_SIZE_POLICIES (#87), PixelSize / AspectSize request shapes
                         #   + provider-neutral ImageClient (#146), generate orchestration,
                         #   decode_b64_image / open_generated_image: model bytes as untrusted input (#141)
+    ai_import.py        # `ai-asset import` (#209): marked sRGB copy + sidecar for a picture from another
+                        #   AI tool; no network, never resampled
     ai_openai.py        # L3 OpenAI image-client adapter (only module importing openai)
     ai_openrouter_models.py  # L3 curated OpenRouter image allowlist: pinned endpoint, capabilities,
                         #   pricing, upstream terms (stdlib only, #148); cited --max-cost bounds (#151)
@@ -162,7 +164,7 @@ src/holiday_card/
                         #   + NOTICE (verbatim redistribution terms)
   cli/
     commands.py         # Typer CLI: create, preview, templates, themes, validate,
-                        #   ai-asset generate / models (curated, offline listing, #152)
+                        #   ai-asset generate / import (#209) / models (curated, offline listing, #152)
     exit_codes.py       # ExitCode (0-7) + the root --help epilog (#80)
   utils/
     measurements.py     # inch ↔ point conversions; page constants
