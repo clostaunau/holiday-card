@@ -84,7 +84,7 @@ authoring time (it never runs when you render a card), and is **not
 recommended for cards you intend to sell**.
 
 ```bash
-pip install -e ".[ai]"      # or: pip install holiday-card[ai]
+pip install -e ".[ai]"
 export OPENAI_API_KEY=sk-...
 
 holiday-card ai-asset generate --help

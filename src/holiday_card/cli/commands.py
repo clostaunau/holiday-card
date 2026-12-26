@@ -934,7 +934,7 @@ ai_asset_app = typer.Typer(
         "Authoring-time AI imagery (personal use only). Bakes one image "
         "to disk with a provenance sidecar; never runs at render time. "
         "Choose the provider with --provider or HOLIDAY_CARD_AI_PROVIDER: "
-        "openai (the default) needs `pip install holiday-card\\[ai]` and "
+        "openai (the default) needs the `ai` extra (see the README) and "
         "OPENAI_API_KEY; openrouter needs only OPENROUTER_API_KEY."
     ),
     pretty_exceptions_show_locals=False,  # never print api keys / headers from frames

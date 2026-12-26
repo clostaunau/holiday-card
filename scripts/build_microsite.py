@@ -210,7 +210,7 @@ def _render_index(cards: list[TemplateCard]) -> str:
   <header class="hero">
     <h1>holiday-card</h1>
     <p class="tagline">Greeting cards as code. {len(cards)} templates. Pick one.</p>
-    <p class="install"><code>pipx install holiday-card</code></p>
+    <p class="install"><code>pipx install "git+https://github.com/clostaunau/holiday-card.git"</code></p>
   </header>
   <main>{sections}
   </main>
