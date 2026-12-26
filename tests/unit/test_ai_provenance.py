@@ -18,6 +18,8 @@ import yaml
 from pydantic import ValidationError
 
 from holiday_card.core.ai_provenance import (
+    IMPORT_CONSENT,
+    import_consent_notice,
     LicenseRecord,
     consent_notice,
     has_consented,
@@ -534,3 +536,67 @@ class TestOpenRouterConsentNotice:
         assert consent_notice(AIProvider.OPENAI, path=path, model="gpt-image-2") == (
             consent_notice(AIProvider.OPENAI, path=path)
         )
+
+
+# --- imported assets (#209) -----------------------------------------------------
+
+
+def _imported(**fields: object) -> LicenseRecord:
+    base: dict[str, object] = {
+        "prompt": "snowy village", "origin": "imported", "source_tool": "Higgsfield",
+        "source_name": "village.png", "source_sha256": "0" * 64,
+        "requested_model": "nano_banana_3", "model": "nano_banana_3",
+        "timestamp": "2026-12-27T10:00:00", "policy_urls": ["https://example.com/terms"],
+    }
+    return LicenseRecord.model_validate({**base, **fields})
+
+
+class TestImportedRecord:
+    def test_label_names_the_tool(self) -> None:
+        assert ai_disclosure_label(_imported()) == "nano_banana_3 via Higgsfield"
+
+    def test_round_trips(self, tmp_path: Path) -> None:
+        write_sidecar(tmp_path / "a.png", _imported())
+        assert read_sidecar(tmp_path / "a.png") == _imported()
+
+    @pytest.mark.parametrize("fields", [
+        {"provider": "openai"},
+        {"source_tool": None},
+        {"source_tool": ""},
+        {"source_name": "/Users/me/village.png"},
+    ])
+    def test_invalid_import_is_refused(self, fields: dict[str, object]) -> None:
+        with pytest.raises(ValidationError, match="provider|source_tool|source_name"):
+            _imported(**fields)
+
+    @pytest.mark.parametrize("fields", [
+        {"provider": None}, {"source_tool": "Higgsfield"}, {"origin": "found"},
+    ])
+    def test_invalid_generated_record_is_refused(self, fields: dict[str, object]) -> None:
+        with pytest.raises(ValidationError, match="provider|source_tool|origin"):
+            _record(**fields)
+
+    def test_a_sidecar_without_origin_reads_as_generated(self) -> None:
+        data = _record().model_dump(mode="json")
+        for name in ("origin", "source_tool", "source_name", "source_sha256"):
+            del data[name]
+        assert LicenseRecord.model_validate(data) == _record()
+
+
+class TestImportConsent:
+    def test_provider_consent_does_not_cover_imports_or_the_reverse(self, tmp_path: Path) -> None:
+        path = tmp_path / "consent.json"
+        for provider in AIProvider:
+            record_consent(path, provider)
+        assert not has_consented(path, IMPORT_CONSENT)
+
+        other = tmp_path / "other.json"
+        record_consent(other, IMPORT_CONSENT)
+        assert has_consented(other, IMPORT_CONSENT)
+        assert not any(has_consented(other, provider) for provider in AIProvider)
+
+    def test_notice_says_the_details_are_not_checked(self, tmp_path: Path) -> None:
+        notice = import_consent_notice(path=tmp_path / "consent.json")
+        assert "PERSONAL USE" in notice
+        assert "does not check" in notice
+        assert str(tmp_path / "consent.json") in notice
