@@ -162,7 +162,7 @@ def _assert_ok_bake(result: Result, out: Path, transport: FakeTransport) -> dict
     assert result.exit_code == 0, result.output
     assert len(transport.calls) == 1
     with Image.open(out) as img:
-        assert img.size == (1314, 1824)
+        assert img.size == (1288, 1796)
         assert tuple(round(d) for d in img.info["dpi"]) == (300, 300)
     sidecar: dict[str, Any] = yaml.safe_load(out.with_suffix(".license.yaml").read_text())
     assert sidecar["provider"] == "openrouter"
@@ -198,7 +198,7 @@ class TestBake:
         text = _plain(result.output)
         assert "Provider: openrouter (route: google-ai-studio/global)" in text
         assert f"Model: {DEFAULT_MODEL}" in text
-        assert "1314x1824px @ 300 DPI (sRGB)" in text
+        assert "1288x1796px @ 300 DPI (sRGB)" in text
         assert "PPI native" in text
         assert "below 300" in text  # the 8x8 fixture image is far under 300 PPI
         assert "Cost: $0.13 (reported)" in text
@@ -459,7 +459,7 @@ class TestKey:
         assert result.exit_code == 4, result.output
         text = _flat(result.output)
         assert "OPENROUTER_API_KEY" in text
-        assert "pip install holiday-card[ai]" not in text
+        assert "holiday-card[ai]" not in text
         assert "Traceback" not in text
         assert transport.calls == []
 

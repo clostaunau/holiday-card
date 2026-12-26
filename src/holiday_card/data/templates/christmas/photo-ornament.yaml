@@ -105,6 +105,8 @@ panels:
         x: 2.125
         y: 0.5
         width: 3.5
+        box_top: 1.0
+        box_bottom: 0.35
         font_size: 24
         font_style: bold
         alignment: center
@@ -161,6 +163,8 @@ panels:
         x: 2.125                         # centre-aligned: x is the panel centre
         y: 4.8
         width: 3.25
+        box_top: 5.0
+        box_bottom: 4.3
         font_size: 11
         alignment: center
         overflow_strategy: wrap

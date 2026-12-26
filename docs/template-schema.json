@@ -1834,6 +1834,34 @@
           "default": "left",
           "description": "Text alignment"
         },
+        "box_bottom": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lowest edge of the space the text may use, in inches from the panel bottom (None = 0.5, or lower if the first line is). Ignored for rotated text.",
+          "title": "Box Bottom"
+        },
+        "box_top": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Highest edge of the space the text may use, in inches from the panel bottom (None = 0.5 below the panel top, or higher if the first line is). Ignored for rotated text.",
+          "title": "Box Top"
+        },
         "color": {
           "anyOf": [
             {
@@ -1911,12 +1939,12 @@
             }
           ],
           "default": null,
-          "description": "Maximum lines when using WRAP strategy (None = unlimited)",
+          "description": "Lines the WRAP strategy tries first (None = unlimited). Never drops words: text that needs more lines is laid out again without this limit.",
           "title": "Max Lines"
         },
         "min_font_size": {
           "default": 8,
-          "description": "Minimum font size for SHRINK strategy (points)",
+          "description": "Smallest size text is shrunk to before it is refused, in points. Inside text and letters stop at 9 if this is smaller.",
           "maximum": 72,
           "minimum": 6,
           "title": "Min Font Size",

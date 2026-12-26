@@ -131,7 +131,12 @@ def _try_register(reg_name: str, path: Path, font_id: str) -> None:
         )
         return
     try:
-        pdfmetrics.registerFont(TTFont(reg_name, str(path)))
+        font = TTFont(reg_name, str(path))
+        # ReportLab silently reuses the first face registered under a PostScript
+        # name, and the bundled Cormorant and Playfair bold files repeat their
+        # regular file's name. A unique face name keeps each font on its own file.
+        font.face.name = type(font.face.name)(reg_name.encode("ascii"))
+        pdfmetrics.registerFont(font)
     except Exception as e:  # noqa: BLE001 — registration is best-effort
         logger.warning("Failed to register font %s: %s", reg_name, e)
 

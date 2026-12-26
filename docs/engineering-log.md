@@ -6,6 +6,282 @@ regenerated on purpose, and which tests guard it. Moved out of
 limit). New entries go at the top of this file; `CLAUDE.md` gets at
 most a one-line pointer. User-facing notes belong in `RELEASE_NOTES.md`.
 
+- **2026-12-26 — "No damaged cards" closed out (tracker #201)**: #192-#200
+  landed as PRs #202, #204-#208 and #210-#212; the spec is
+  `docs/specs/2026-12-24-no-damaged-cards.md`.
+  - **Merge method.** Merge commits, not squashes: the PRs were stacked, and
+    squashing the first put the other eight in conflict.
+  - **Owner decisions.** `moo-a6` stays 109 × 152 mm (MOO UK). The git install
+    commands were run by hand on macOS with Python 3.12.12, including the
+    `[ai]` extra; `pipx install --force` keeps the Python of the first
+    install.
+  - **Here.** This entry and the ones below, the release notes, the README's
+    open-work list, the `box_top` / `box_bottom` field descriptions (they now
+    cover cover text, #200; `docs/template-schema.json` regenerated) and one
+    renamed test. No behaviour changed.
+  - **Left open.** #213 (a line of only spaces is refused with an internal
+    error) and #214 (`create` trusts an inside `width` past the panel edge).
+
+- **2026-12-24 — covers fit or are refused (issue #200, S9)**:
+  - **What.** `_fit_text` in `core/compiler.py` now handles all plain text,
+    not only inside panels. Only plain text with `overflow_strategy: truncate`
+    is left as laid out. Cover text (plain text on any panel other than
+    `inside_left` / `inside_right`, subtitles included) differs from inside
+    text in four ways:
+    - the smallest size is `min(font_size, min_font_size)`, with no 9 pt
+      floor;
+    - today's layout is kept only if it is also inside the panel's left and
+      right edges;
+    - when laid out again, the line limit is the smaller of `width` and the
+      room beside the anchor (panel edge less 0.25 in);
+    - the new lines are balanced: a binary search (to 0.5 pt) finds the
+      narrowest width that gives the same number of lines at the chosen size.
+  - Rotated covers use the new smallest size and line limit, but are never
+    moved or balanced. When text is laid out again, a line of only spaces
+    counts as an empty line, because `wrap_text` returns no lines for it and
+    `TextMetrics` rejects that.
+  - **Templates.** 14 front greetings gained `box_top` / `box_bottom`, so
+    refitted text keeps clear of art, photos and subtitles. No positions,
+    fonts or sizes changed.
+  - **Validate.** `check_template` drops a `TextOverflowError` from the
+    compile step when the bounds check already reported a text element, so a
+    bad anchor is reported once.
+  - **Why.** 33 of the 451 curated cover and template pairs were cut,
+    overlapped the subtitle or art, or ran off the panel, with exit 0. All 33
+    now print on two lines. The other 418 covers and all 380 curated inside
+    messages compile to the same runs as before.
+  - **Regenerated.** `docs/template-schema.json` only (the `max_lines` and
+    `min_font_size` descriptions). No golden, snapshot or visual baseline.
+  - **Guarded by.** `tests/unit/test_cover_lines_fit.py` (every curated line
+    on every bundled template of its occasion, by geometry, plus a long
+    greeting on the three templates with a box but no refitted curated cover),
+    `tests/unit/test_text_box_fit.py` (the rules one by one, on front and
+    back), `tests/integration/test_cover_fit.py` (CLI output, exit 2 and
+    nothing written).
+  - **Known.** Some one-line curated covers on `christmas-geometric` and
+    `christmas-photo-ornament` still touch a small corner star; they are
+    complete and legible, so they stay (N4). The default greeting on
+    `christmas-winter-sky` clears its `box_bottom` by only 0.001 in, so a
+    font-metric change could move it. An element with `overflow_strategy:
+    wrap` (most inside messages) still fails with a pydantic `ValidationError`
+    on a line of only spaces, because its first layout wraps before
+    `_fit_text` runs; this is older than #199.
+
+- **2026-12-24 — inside text is fitted to a box or refused (issue #199, S8)**:
+  - **Why.** `_compile_text_body`, `_compile_rich_text` and
+    `_compile_letter_content` had no lower bound, and `wrap_text` dropped
+    every word past `max_lines`. A 143-word letter lost its end on most
+    templates with exit 0.
+  - **What.** `_compile_text` lays the element out as before
+    (`_lay_out_text`), then `_fit_text` returns that exact command list if no
+    word was lost and all ink is in the box (N4). Otherwise it wraps again at
+    each whole size from `font_size` down to `min(font_size, max(9,
+    min_font_size))`, moves the block up just enough, and raises
+    `TextOverflowError` if nothing fits. Fitted: letters and Markdown on any
+    panel, and plain text on inside panels unless `overflow_strategy:
+    truncate`. Covers are #200.
+    - The default box is 0.5 in inside the panel, widened to hold a line at
+      the template's `y` in every font the element draws, so a tall signature
+      font does not shrink.
+    - Rotated text never moves; its turned ink box must stay on the panel.
+    - The fit runs before the `panel_fit` scale group, so every target gets
+      the same lines and size.
+    - `_ink_boxes` is shared with `_warn_outside_safe_zone`.
+    - `TextElement.box_top` / `box_bottom` are set on artist, geometric,
+      festive-stripes, holiday-masterpiece and photo-ornament.
+      `docs/template-schema.json` was regenerated.
+    - The compiler trusts an authored `width`, even past the panel edge.
+      `check_template` reports that for unrotated inside text; `create` does
+      not check it.
+  - **Checked.** The IR was identical for all 21 default cards on three
+    targets and for 380 template / curated-line pairs. No snapshot, golden or
+    baseline changed. The 143-word fixture fits 18 / 17 / 17 of 21 (Markdown /
+    plain / letter flags), with the same sizes after merging #194 and #196.
+  - **Guarded by.** `tests/unit/test_text_box_fit.py`,
+    `tests/unit/test_inside_text_clear_of_art.py` (geometry over all 21
+    templates; the expected box is worked out in the test),
+    `tests/integration/test_letter_fit.py`, `TestBounds` in
+    `tests/unit/test_template_checks.py`; shared fixture in
+    `tests/letter_fixture.py`. Two #198 tests of overlong words now call the
+    layout functions directly, because `compile_card` refuses such words.
+
+- **2026-12-24 — Mixed-style Markdown lines are laid out as one line (issue
+  #198, "No damaged cards" S7)**
+  - **Alignment.** `_compile_rich_text` gave every run the element's `align`
+    at a left-edge offset, so centred and right-aligned runs overlapped. A
+    line of two or more runs is now emitted as `align="left"` runs laid end to
+    end from `abs_x`, `abs_x - W/2` or `abs_x - W`. A one-run line keeps the
+    element's `align` and anchor. No IR change.
+  - **Spaces and wrapping.** `_wrap_styled_runs` first groups pieces into
+    words (split on `" "` in the source, across style changes), then wraps by
+    word, measuring each piece in its own font. The space before a word opens
+    its first piece and is dropped after a wrap. Signature and return shape
+    are unchanged.
+  - **SVG.** `_draw_text` writes `xml:space="preserve"` only for text with an
+    edge space or a double space, so other SVG output keeps its bytes.
+  - **N4 evidence.** Old and new layout were identical over 8,000 random
+    inputs (one style, or styles changing only at spaces): the wraps, and the
+    IR for left-aligned and single-run lines. Nothing was regenerated.
+  - **Tests.** `tests/unit/test_compiler_rich_text.py` (run boxes abut and sit
+    on the anchor, source-only spaces, word wrapping, per-font wrap widths,
+    first baseline of an overlong first word, N4 pins),
+    `tests/conformance/test_rich_text_parity.py` (SVG, PDF and PNG ink boxes),
+    and `test_svg_preserves_edge_and_double_spaces`.
+
+- **2026-12-24 — characters the font cannot draw are refused (issue #197,
+  no-damaged-cards slice S6)**: missing glyphs printed as a box or nothing,
+  and decomposed accents printed beside their letters, all with exit 0.
+  - **Errors.** `core/errors.py` gains `CardContentError(ValueError)`,
+    `MissingGlyphError` and `TextOverflowError` (no caller until #199). The
+    CLI and `check_template` already handle `ValueError`, so neither changed.
+  - **Measurer.** `TextMeasurer.missing_glyphs(text, font_id)` is strict: no
+    cmap entry, glyph 0, or category Cc/Mn/Mc/Me. It looks the font up through
+    `resolve_font_id`, because `getFont("Helvetica")` is the AFM font, not the
+    Liberation Sans that is drawn. Re-measured on ReportLab 5.2.0: same table;
+    24 of 25 fonts also map U+FFFF to glyph 0.
+  - **`core/printable_text.py`.** `normalize_text` (line breaks, invisible
+    characters, NFC, tab, absent `Zs` spaces) and `require_glyphs` (the
+    message). No ReportLab import.
+  - **Compiler.** `_printable_copy` normalizes a copy of the element before
+    layout, each part in the font that draws it. `_require_drawn_glyphs`
+    checks the emitted `DrawText` commands, joined per font, so it does not
+    depend on the layout code. An all-invisible letter draws nothing and does
+    not fall through to `content`; an empty `LetterContent` still does.
+    `_element_label` gets the original element, because it finds it by
+    identity.
+  - **Side effects of NFC.** 35 characters that drew before are refused
+    (U+0374 in Comfortaa, 34 Hebrew presentation forms in Liberation); a few
+    singletons change (U+2126 to U+03A9, U+2000/2001 to U+2002/2003).
+  - **Known limit.** `wrap_text` uses `str.split()`, which treats U+001C-1F
+    as spaces, so in wrapped plain text they become a space instead of being
+    refused.
+  - **Tests.** `test_printable_text.py`, `test_missing_glyphs.py`
+    (integration:
+    seven flags × PDF/SVG, moo-a6, preview, nothing written, NFD/NFC pixel
+    equality), plus cases in the measurer, text-measure, compiler and
+    template-check suites. The flattener-label test records the `where`
+    passed to `Flattener.element`, because no text element can be translucent
+    and so raise with it. No snapshot, golden or baseline changed.
+
+- **2026-12-24 — `moo-a6` sized from MOO's published figures (issue #196)**:
+  105 × 148 mm trim, 2 mm bleed, 109 × 152 mm page.
+  - **Why.** The target used a rounded inch trim (4.13 × 5.83) and an
+    unsourced 0.125" bleed, so files were 2.25 mm too wide and 2.43 mm too
+    tall for MOO UK's bleed area.
+  - **Source.** `MOO_A6_TRIM_MM` / `MOO_A6_BLEED_MM` in
+    `utils/measurements.py`; the comment has both MOO URLs, the read date and
+    the US/UK disagreement on bleed width (107 or 109 mm).
+    `PageGeometry.moo_a6()` derives unrounded inches from them. The registry
+    entry's `bleed_in` now equals its geometry's.
+  - **AI bakes.** The page is 1287.4 × 1795.3 px at 300 PPI, so
+    `build_ai_request` now rounds up like `build_panel_background_request`.
+    Page 1314×1824 → 1288×1796; panel background 1427×1824 → 1398×1796; 5x7
+    panel 1325×1824 → 1296×1796. OpenAI flexible requests are 1296×1808 (page)
+    and 1408×1808 (panel). OpenRouter request shapes and the golden request
+    are unchanged.
+  - **Unchanged.** `letter`, `per-panel-pdf`, the 0.25" safe margin (stricter
+    than MOO's 2 mm). No snapshot, golden or visual baseline was regenerated.
+  - **Tests.** The millimetres are literals in two places only:
+    `test_moo_a6_is_105x148_mm_with_2_mm_bleed` and
+    `test_pdf_boxes_match_moos_published_size`. `test_moo_a6_bake_table` pins
+    the sizes for every model;
+    `test_documented_moo_a6_bake_sizes_match_the_code` ties README and the
+    authoring guide to the code. The white-band test takes the moo-a6 bleed
+    from the target and rounds that trim inward to whole pixels; its tolerance
+    is unchanged.
+
+- **2026-12-24 — `create` warns about a placeholder left in a photo slot
+  (issue #195, "No damaged cards" N2 / S4)**: a forgotten `-i` used to give a
+  finished-looking card with the grey image, exit 0 and an empty stderr.
+  - **Recognition.** `core/images.py` gains `PLACEHOLDER_PHOTO_SHA256`,
+    `is_placeholder_photo` and `PlaceholderPhotoWarning`. The whole-file
+    digest decides, never the name, path or pixels. An unreadable file returns
+    `False`, so `compile_card` still raises `ImageSourceError`.
+  - **Where it warns.** `generators.unfilled_photo_slots(card)` lists sorted,
+    distinct slot names; elements without a `slot` are ignored.
+    `CardGenerator.generate()` warns once per call, before the layout dispatch
+    and outside the `check_ppi` branches, so SVG and per-panel output are
+    covered. It works from the `Card` because the IR has no slot names.
+    `preview`, `--debug-emit-ir`, the gallery build, PR previews and
+    `validate` never call `generate()`, so they stay silent.
+  - **CLI.** `create` prints it like `LowResolutionWarning`. A warning class
+    needs both a `simplefilter("always", …)` line and a place in the
+    `issubclass` union.
+  - **README.** "Your own photos" describes the warning and no longer says a
+    photo is fitted without cropping (a slot defaults to `cover`, #98).
+  - **Tests.** `TestPlaceholderPhoto` (including the drift guard over every
+    bundled `placeholder-photo.jpg`), `TestUnfilledPhotoSlots`,
+    `TestPlaceholderWarning` and
+    `test_thumbnail_of_photo_template_does_not_warn`. The preview and gallery
+    guards turn the warning into an error, because pytest captures it before
+    stderr. `test_placeholder_pdf_has_empty_stderr` was replaced. No golden,
+    snapshot or baseline changed.
+
+- **2026-12-24 — real Cormorant and Playfair bold in PDFs (issue #194)**:
+  `**bold**` in these families printed as regular weight in every PDF.
+  - **Cause.** ReportLab's `registerFont` looks fonts up by `font.face.name`,
+    the PostScript name in the TTF, and silently reuses the first font
+    registered under it. `Cormorant-Bold`, `Cormorant-BoldItalic`,
+    `PlayfairDisplay-Bold` and `PlayfairDisplay-BoldItalic` repeat the name of
+    their regular or italic file, so 25 font ids shared 21 faces. Widths were
+    wrong too, because the compiler measures through the same registry.
+  - **Fix.** `font_registry._try_register` sets `face.name` to the registered
+    name before `registerFont`, for all 25 fonts. It keeps ReportLab's own
+    name
+    type (a `bytes` subclass with `.ustr`). Font files are not edited (N8).
+  - **Output.** "Merry Christmas" at 24 pt: Cormorant-Bold 159.31 → 161.62 pt,
+    PlayfairDisplay-Bold 184.03 → 189.86 pt. Text after a bold span in these
+    families moves in PDF, SVG and PNG. `/BaseFont` changes for 11 of the 13
+    curated ids (`+PlayfairDisplay`, was `+PlayfairDisplay-Regular`).
+  - **Nothing regenerated.** All 21 templates have identical IR and 144 DPI
+    PDF pixels before and after.
+  - **Tests.** `tests/integration/test_real_bold.py` (embedded `OS/2` weight,
+    ink ratio, `/BaseFont` names, x after a bold span, moo-a6 letter) and four
+    new tests in `tests/unit/test_font_registry.py`. Expected values come from
+    the TTFs, not from ReportLab: `test_string_width_matches_canvas` missed
+    the
+    bug because both of its sides used the same wrong font. The two files also
+    pass on ReportLab 4.0.0.
+
+- **2026-12-24 — git install command, true README claims, one list of open
+  work (#193, slice S2 of `docs/specs/2026-12-24-no-damaged-cards.md`)**:
+  `pipx install holiday-card` returned nothing because the package is not on
+  PyPI, and publishing is deferred (N1). README, CLAUDE.md and the gallery
+  index now give `pipx install
+  "git+https://github.com/clostaunau/holiday-card.git"`. The `[ai]` form lives
+  in one constant, `ai_providers.AI_EXTRA_INSTALL`, used by both OpenAI
+  dependency errors; the `ai-asset` help points to the README instead. README
+  claims corrected: no MOO acceptance, 15 of 21 templates on curated fonts, a
+  per-panel 144 DPI visual gate instead of perceptual hashes, PDF bold listed
+  as open, and a smoke job that covers four occasions. `## Roadmap` is split
+  into `### Open work` (the only list, linking #194-#200) and `### Shipped`;
+  CLAUDE.md's "Known issues" is now a pointer to it, and "Releasing" says not
+  to push a `v*` tag until the owner lifts N1. Guards: `test_docs_counts.py`
+  (no install by bare name in five files, retired claims, the curated-font
+  count and the named default-font templates checked against compiled IR, one
+  open-work list, gallery link),
+  `test_microsite_build.py::test_index_install_command_matches_readme`, and
+  `test_ai_providers.py` (both OpenAI errors contain the constant; the
+  OpenRouter error suggests no install). No golden, snapshot or visual
+  baseline changed. No test runs the install commands: they need a manual run
+  outside a checkout.
+
+- **2026-12-24 — CI green again (issue #192, slice S1)**: the audit job
+  reported 100 advisories in 3 locked packages, and the canary stopped at its
+  first failure.
+  - **Lock.** `uv lock --upgrade` cleared 99 of the 100 (pillow, filelock,
+    virtualenv). `CVE-2026-137940` (Pillow, integer ImageMath) had no fixed
+    release: `ci.yml` and `latest-deps.yml` ignore it, with a date and a note
+    on when to remove the ignore.
+  - **Canary.** A failed gate in `latest-deps.yml` no longer skips the later
+    ones, and the job still fails.
+  - **Lint.** ruff 0.17.8 reports SIM102 in `_flatten_path`
+    (`png_backend.py`); the nested condition was merged with no change in
+    behaviour.
+  - **Tests.** `test_workflow_policy.py` pins the one allowed ignore and that
+    every canary gate reports. `test_png_gradients.py` checks that the PNG
+    backend gives ImageMath no integer image, which the ignore rests on.
+
 - **2026-10-01 — `--transparent` enabled on `openai/gpt-image-2.5-sunburst`
   (issue #179)**: the #169 machinery gets its first capable model.
   - **Owner decisions.** Sunburst (not `-flare` or Riverflow v2.5 Pro);

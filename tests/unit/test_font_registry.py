@@ -7,9 +7,12 @@ and that custom font_ids pass through unchanged.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
+from fontTools.ttLib import TTFont
+from reportlab.pdfbase import pdfmetrics
 
 from holiday_card.core.data_paths import data_path
 from holiday_card.renderers.font_registry import (
@@ -22,6 +25,7 @@ from holiday_card.renderers.font_registry import (
     resolve_font_id,
     ttf_path_for,
 )
+from holiday_card.renderers.reportlab_measurer import ReportLabTextMeasurer
 
 
 def test_font_dir_is_bundled_package_data() -> None:
@@ -240,3 +244,51 @@ def test_known_font_ids_is_curated_plus_base14() -> None:
     }
     assert base14 <= ids
     assert len(ids) == len(_EXPECTED_CURATED_FONT_IDS) + 12 == 25
+
+
+# ---------------------------------------------------------------------------
+# One ReportLab face per font file (#194)
+#
+# ReportLab reuses the first face registered under a PostScript name, and four
+# bundled bold files repeat their regular file's name. The expected values
+# below come from the TTFs themselves, never from ReportLab.
+# ---------------------------------------------------------------------------
+
+
+def test_every_font_id_has_its_own_face() -> None:
+    ensure_default_fonts_registered()
+    faces = {
+        font_id: pdfmetrics.getFont(resolve_font_id(font_id)).face.name
+        for font_id in known_font_ids()
+    }
+    assert len(set(faces.values())) == len(faces) == 25, faces
+
+
+@pytest.mark.parametrize("font_id", sorted(known_font_ids()))
+def test_registered_face_reads_its_own_file(font_id: str) -> None:
+    ensure_default_fonts_registered()
+    face = pdfmetrics.getFont(resolve_font_id(font_id)).face
+    assert Path(face.filename) == ttf_path_for(font_id)
+
+
+@pytest.mark.parametrize("font_id", sorted(CURATED_FONTS))
+def test_curated_width_matches_the_ttf_advances(font_id: str) -> None:
+    """The compiler's widths are the advances of the font's own file.
+
+    Base-14 ids are left out: they use ReportLab's AFM metrics by design.
+    """
+    text, size_pt = "Merry Christmas", 24.0
+    with TTFont(ttf_path_for(font_id)) as ttf:
+        cmap, hmtx = ttf.getBestCmap(), ttf["hmtx"]
+        units = sum(hmtx[cmap[ord(char)]][0] for char in text)
+        expected = units * size_pt / ttf["head"].unitsPerEm
+    measured = ReportLabTextMeasurer().string_width(text, font_id, size_pt)
+    assert measured == pytest.approx(expected, abs=0.05)
+
+
+def test_registered_names_are_valid_pdf_names() -> None:
+    """Registered names become PDF ``/BaseFont`` names, and setting them on
+    the face skips ReportLab's own character check."""
+    names = [resolve_font_id(font_id) for font_id in known_font_ids()]
+    bad = [name for name in names if not re.fullmatch(r"[A-Za-z0-9-]{1,63}", name)]
+    assert not bad, bad

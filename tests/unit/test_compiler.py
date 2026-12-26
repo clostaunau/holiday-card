@@ -703,10 +703,11 @@ class TestTextRotation:
 # ---------------------------------------------------------------------------
 
 
-_A6_W_PT = 4.13 * 72
-_A6_H_PT = 5.83 * 72
-_FILL_S = 5.83 / 5.5         # max(4.13/4.25, 5.83/5.5)
-_LETTERBOX_S = 4.13 / 4.25   # min(...)
+_A6 = PageGeometry.moo_a6()
+_A6_W_PT = _A6.trim_width_pts
+_A6_H_PT = _A6.trim_height_pts
+_FILL_S = _A6.trim_height_in / 5.5        # the larger of the two axis ratios
+_LETTERBOX_S = _A6.trim_width_in / 4.25   # the smaller
 
 
 def _native_panel(**kwargs: object) -> Panel:
@@ -752,10 +753,10 @@ class TestPanelFit:
         assert len(groups) == 1
         t = groups[0].transform
         assert t.scale_x == pytest.approx(_FILL_S) and t.scale_y == pytest.approx(_FILL_S)
-        assert t.scale_x == pytest.approx(1.0600, abs=1e-4)
+        assert t.scale_x == pytest.approx(1.0594, abs=1e-4)
         assert (t.pivot_x, t.pivot_y, t.rotate_deg) == (0.0, 0.0, 0.0)
         assert t.offset_x == pytest.approx((_A6_W_PT - 4.25 * 72 * _FILL_S) / 2)
-        assert t.offset_x == pytest.approx(-0.1875 * 72, abs=0.01)
+        assert t.offset_x == pytest.approx(-0.1843 * 72, abs=0.01)
         assert t.offset_y == pytest.approx(0.0, abs=1e-9)
         # The group is the outermost one of the panel: every draw sits inside it.
         first_draw = next(i for i, c in enumerate(commands) if isinstance(c, DrawShape))
@@ -767,7 +768,7 @@ class TestPanelFit:
         assert len(groups) == 1
         t = groups[0].transform
         assert t.scale_x == pytest.approx(_LETTERBOX_S)
-        assert t.scale_x == pytest.approx(0.9718, abs=1e-4)
+        assert t.scale_x == pytest.approx(0.9727, abs=1e-4)
         assert t.offset_x == pytest.approx(0.0, abs=1e-9)
         assert t.offset_y == pytest.approx((_A6_H_PT - 5.5 * 72 * _LETTERBOX_S) / 2)
 
@@ -783,7 +784,7 @@ class TestPanelFit:
     def test_fill_extends_the_background_by_bleed_over_s_on_all_sides(self) -> None:
         commands = compile_card(_fit_card(_native_panel()), _fit_ctx("fill"))
         rect = _bg_rect(commands)
-        ext = 9.0 / _FILL_S
+        ext = _A6.bleed_pts / _FILL_S
         assert rect.x == pytest.approx(-ext)
         assert rect.y == pytest.approx(-ext)
         assert rect.width == pytest.approx(4.25 * 72 + 2 * ext)
@@ -792,7 +793,7 @@ class TestPanelFit:
     def test_letterbox_extends_only_the_edges_that_reach_the_trim(self) -> None:
         commands = compile_card(_fit_card(_native_panel()), _fit_ctx("letterbox"))
         rect = _bg_rect(commands)
-        ext = 9.0 / _LETTERBOX_S
+        ext = _A6.bleed_pts / _LETTERBOX_S
         assert rect.x == pytest.approx(-ext)
         assert rect.width == pytest.approx(4.25 * 72 + 2 * ext)
         assert rect.y == pytest.approx(0.0)
@@ -830,3 +831,112 @@ class TestSafeZoneWarning:
         with warnings.catch_warnings():
             warnings.simplefilter("error", SafeZoneWarning)
             compile_card(self._card(text), _fit_ctx("native"))
+
+
+# ---------------------------------------------------------------------------
+# Printable text: composed, cleaned, and refused when the font lacks it (#197)
+# ---------------------------------------------------------------------------
+
+
+def _template_ids() -> list[str]:
+    from holiday_card.core.templates import discover_templates
+
+    return sorted(t["id"] for t in discover_templates())
+
+
+def _nfd_text(surface: str, form: str) -> TextElement:
+    from unicodedata import normalize
+
+    from holiday_card.core.letter import LetterContent
+    from holiday_card.core.markdown import parse_markdown
+
+    def f(s: str) -> str:
+        return normalize(form, s)  # type: ignore[arg-type]
+
+    shared: dict[str, object] = {"id": "t", "font_family": "Cormorant", "width": 2.0}
+    if surface == "plain":
+        return _text(content=f("José and Zoë wish you a Noël of joy"), **shared)
+    if surface == "markdown":
+        rich = parse_markdown(f("José and **Zoë** wish *you a Noël* of joy"))
+        return _text(content="", rich_content=rich, **shared)
+    letter = LetterContent(
+        salutation=f("Dear José,"), body=f("A Noël of joy\n\nto Chloé"), signoff=f("À bientôt,"),
+        signature=f("Zoë"), postscript=f("PS: crème brûlée"), signature_font_family="Caveat",
+    )
+    return _text(content="", letter_content=letter, **shared)
+
+
+class TestPrintableText:
+    @pytest.mark.parametrize("template_id", _template_ids())
+    def test_bundled_templates_have_no_missing_glyphs(self, template_id: str) -> None:
+        from holiday_card.core.text_measure import default_text_measurer
+
+        measurer = default_text_measurer()
+        draws = _draws(compile_card(CardGenerator().create_card(template_id)))
+        assert draws
+        for draw in draws:
+            assert measurer.missing_glyphs(draw.run.text, draw.run.font_id) == ()
+
+    @pytest.mark.parametrize("surface", ["plain", "markdown", "letter"])
+    def test_nfd_and_nfc_text_compile_to_the_same_ir(self, surface: str) -> None:
+        nfd, nfc = _nfd_text(surface, "NFD"), _nfd_text(surface, "NFC")
+        assert nfd != nfc
+        composed = compile_card(_text_card(nfc))
+        assert compile_card(_text_card(nfd)) == composed
+        assert any("\u00e9" in d.run.text for d in _draws(composed))
+
+    def test_compiling_does_not_change_the_card(self) -> None:
+        card = _text_card(_nfd_text("letter", "NFD"))
+        before = card.model_copy(deep=True)
+        compile_card(card)
+        assert card == before
+
+    def test_a_mark_that_starts_a_markdown_run_is_refused(self) -> None:
+        from holiday_card.core.errors import MissingGlyphError
+        from holiday_card.core.markdown import parse_markdown
+
+        text = _text(id="t", content="", rich_content=parse_markdown("**Jose**\u0301"))
+        with pytest.raises(MissingGlyphError, match="U\\+0301 COMBINING ACUTE ACCENT"):
+            compile_card(_text_card(text))
+
+    def test_a_line_break_inside_a_markdown_run_becomes_a_space(self) -> None:
+        from holiday_card.core.markdown import parse_markdown
+
+        text = _text(id="t", content="", rich_content=parse_markdown("one\u2028two"))
+        assert [d.run.text for d in _draws(compile_card(_text_card(text)))] == ["one two"]
+
+    def test_a_letter_of_invisible_characters_draws_nothing(self) -> None:
+        # It must not fall through to the element's plain content.
+        from holiday_card.core.letter import LetterContent
+
+        text = _text(id="t", content="hidden", letter_content=LetterContent(body="\u200b"))
+        assert _draws(compile_card(_text_card(text))) == []
+
+    def test_an_empty_letter_draws_the_plain_content(self) -> None:
+        from holiday_card.core.letter import LetterContent
+
+        text = _text(id="t", content="plain", letter_content=LetterContent())
+        assert [d.run.text for d in _draws(compile_card(_text_card(text)))] == ["plain"]
+
+    @pytest.mark.parametrize("surface", ["plain", "markdown", "letter"])
+    def test_the_flattener_gets_the_yaml_index_of_a_text(
+        self, surface: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # _element_label finds the element by identity: the normalized copy has no index.
+        # Recorded, because no text element can be translucent and so raise with its label.
+        from holiday_card.core.flatten import Flattener
+
+        labels: list[str] = []
+        flatten = Flattener.element
+
+        def record(self: Flattener, commands: list[object], *, where: str) -> list[object]:
+            labels.append(where)
+            return flatten(self, commands, where=where)  # type: ignore[arg-type, return-value]
+
+        monkeypatch.setattr(Flattener, "element", record)
+        compile_card(_text_card(_nfd_text(surface, "NFD")), CompileContext(flatten_transparency=True))
+        assert "fail-loud-fixture/front/text_elements[0] (TextElement, id 't')" in labels
+
+    def test_unknown_font_is_reported_before_missing_glyphs(self) -> None:
+        with pytest.raises(UnknownFontError):
+            compile_card(_text_card(_text(id="t", content="李", font_family="NotAFont")))

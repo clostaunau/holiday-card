@@ -14,7 +14,9 @@ including thumbnail rendering. ~5-10s end to end.
 
 from __future__ import annotations
 
+import html
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -103,6 +105,17 @@ class TestBuildShape:
             assert f'href="templates/{card.id}.html"' in index_html, (
                 f"Gallery should link to templates/{card.id}.html"
             )
+
+    def test_index_install_command_matches_readme(self, built_site) -> None:
+        output, _ = built_site
+        m = re.search(
+            r'<p class="install"><code>(.*?)</code></p>', (output / "index.html").read_text()
+        )
+        assert m, "the gallery index has no install command"
+        command = html.unescape(m.group(1))
+        assert "git+https://" in command  # not on PyPI (N1)
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        assert command in readme.splitlines()
 
 
 class TestTemplatePageContents:
@@ -390,3 +403,18 @@ class TestSharedPipeline:
         assert "CardRequest(" in source
         assert "create_card(" not in source
         assert "_VOICES" not in source
+
+
+def test_thumbnail_of_photo_template_does_not_warn(tmp_path: Path) -> None:
+    """#195: the gallery shows the placeholder on purpose."""
+    import warnings
+
+    from holiday_card.core.data_paths import data_path
+    from holiday_card.core.images import PlaceholderPhotoWarning
+
+    out = tmp_path / "thumb.png"
+    module = _load_build_module()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PlaceholderPhotoWarning)
+        module._render_thumbnail("christmas-family-photo", out, 72, data_path("templates"))
+    assert out.exists()

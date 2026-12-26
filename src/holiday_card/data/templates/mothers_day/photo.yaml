@@ -80,6 +80,8 @@ panels:
         x: 2.125
         y: 1.15
         width: 3.75
+        box_top: 1.55
+        box_bottom: 1.0
         font_family: "PlayfairDisplay"  # editorial display serif matches the elegant cameo
         font_size: 26
         font_style: "italic"

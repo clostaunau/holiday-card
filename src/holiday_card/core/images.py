@@ -14,6 +14,7 @@ Pillow only; no renderer imports.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import warnings
 from collections.abc import Sequence
@@ -25,6 +26,11 @@ from PIL import Image
 
 from holiday_card.core.render_ir import BeginGroup, DrawImage, EndGroup, ImageRef, RenderCommand
 from holiday_card.utils.measurements import MIN_DPI, POINTS_PER_INCH
+
+PLACEHOLDER_PHOTO_SHA256: Final[frozenset[str]] = frozenset({
+    "1e0c1779a3c4ad80211c78fa26a3423b2ae1989c377c10c32474131b4c86fe8e",
+})
+"""SHA-256 of every placeholder-photo.jpg ever shipped. Add on regeneration, never remove."""
 
 RECOMMENDED_PRINT_PPI: Final = 300
 """Print services (MOO, Prodigi) expect this at final size; below it warns."""
@@ -132,6 +138,25 @@ def probe_image(path: Path) -> ProbedImage:
     return ProbedImage(
         path=resolved, format=_FORMATS[pil_format], width_px=width, height_px=height
     )
+
+
+class PlaceholderPhotoWarning(UserWarning):
+    """A photo slot still holds the bundled placeholder image (#195)."""
+
+
+def is_placeholder_photo(path: Path) -> bool:
+    """True when the bytes of ``path`` are a shipped placeholder; False if it cannot be read.
+
+    Only the content counts, so a renamed copy matches and a user's own
+    ``placeholder-photo.jpg`` does not. An unreadable file is left for
+    :func:`probe_image` to report.
+    """
+    try:
+        with path.open("rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+    except OSError:
+        return False
+    return digest in PLACEHOLDER_PHOTO_SHA256
 
 
 @dataclass(frozen=True)

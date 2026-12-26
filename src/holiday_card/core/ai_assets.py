@@ -582,13 +582,15 @@ def build_ai_request(
 ) -> AIRequest:
     """Resolve print geometry to a request for ``provider`` / ``model``.
 
-    The baked image is exactly **trim + 2×bleed** at ``dpi`` (``round(in ×
-    dpi)``, no /16 rounding) so the model paints into the bleed band and
-    the render pipeline crops inward to trim. The request shape is
+    The baked image is **trim + 2×bleed** at ``dpi`` (no /16 rounding) so
+    the model paints into the bleed band and the render pipeline crops
+    inward to trim. Pixels round **up**, as in
+    :func:`build_panel_background_request`, so a page bake never prints
+    below ``dpi``. The request shape is
     :func:`choose_request_shape` (/16 rounding applies only there).
     """
-    width_px = round((trim_width_in + 2 * bleed_in) * dpi)
-    height_px = round((trim_height_in + 2 * bleed_in) * dpi)
+    width_px = math.ceil(round((trim_width_in + 2 * bleed_in) * dpi, 6))
+    height_px = math.ceil(round((trim_height_in + 2 * bleed_in) * dpi, 6))
     return AIRequest(
         prompt=prompt,
         width_px=width_px,

@@ -17,12 +17,13 @@ from dataclasses import dataclass
 from pydantic import BaseModel
 
 from holiday_card.core.compiler import UnknownFontError, _compile_svg_path, compile_card
-from holiday_card.core.errors import UnsupportedFeatureError
+from holiday_card.core.errors import TextOverflowError, UnsupportedFeatureError
 from holiday_card.core.generators import CardGenerator
 from holiday_card.core.models import (
     Circle,
     Line,
     Panel,
+    PanelPosition,
     Rectangle,
     Shape,
     Star,
@@ -54,20 +55,22 @@ def check_template(template: Template) -> list[TemplateProblem]:
     """Return every problem in ``template``, never just the first.
 
     Checks, in order: font names (``FONT_MAP`` ∪ ``CURATED_FONTS`` unless
-    ``font_file`` is set), element bounds (text anchor, shape bbox, image
-    rect inside ``[0, width] × [0, height]`` of the panel; SVG paths use
-    their compiled bbox, other shapes their geometry turned by ``rotation``), the
+    ``font_file`` is set), element bounds (text anchor, ``width`` of inside
+    text, shape bbox, image rect inside ``[0, width] × [0, height]`` of the
+    panel; SVG paths use their compiled bbox, other shapes their geometry
+    turned by ``rotation``), the
     ``default_theme_id``, and a compile smoke test that turns a
     compile-time refusal into a problem. Pure apart from theme and font
     lookups; ``[]`` means the template is valid.
     """
     font_problems = list(_check_fonts(template))
-    problems = [
-        *font_problems,
-        *_check_bounds(template),
-        *_check_theme(template),
-    ]
-    problems.extend(_check_compiles(template, fonts_reported=bool(font_problems)))
+    bounds_problems = list(_check_bounds(template))
+    problems = [*font_problems, *bounds_problems, *_check_theme(template)]
+    problems.extend(_check_compiles(
+        template,
+        fonts_reported=bool(font_problems),
+        text_bounds_reported=any(".text_elements[" in p.path for p in bounds_problems),
+    ))
     return problems
 
 
@@ -98,6 +101,25 @@ def _check_bounds(template: Template) -> Iterable[TemplateProblem]:
                     f"text anchor ({text.x:g}, {text.y:g}) in is outside the "
                     f"{_panel_size(panel)} panel",
                 )
+            for edge in ("box_top", "box_bottom"):
+                height = getattr(text, edge)
+                if height is not None and height > panel.height + _EPSILON:
+                    yield TemplateProblem(
+                        f"{_element_path(panel, 'text_elements', index, text)}.{edge}",
+                        f"{edge} {height:g} in is above the {_panel_size(panel)} panel",
+                    )
+            # The compiler trusts an authored width, so text can wrap off the panel.
+            inside = panel.position in (PanelPosition.INSIDE_LEFT, PanelPosition.INSIDE_RIGHT)
+            if inside and text.width and not text.rotation:
+                share = {"left": 0.0, "center": 0.5, "right": 1.0}[text.alignment.value]
+                left = text.x - share * text.width
+                right = left + text.width
+                if left < -_EPSILON or right > panel.width + _EPSILON:
+                    yield TemplateProblem(
+                        f"{_element_path(panel, 'text_elements', index, text)}.width",
+                        f"text runs from {round(left, 3):g} to {round(right, 3):g} in "
+                        f"across, outside the {_panel_size(panel)} panel",
+                    )
         for index, shape in enumerate(panel.shape_elements):
             box = _shape_box(shape, panel)
             if not _inside(panel, box):
@@ -209,9 +231,14 @@ def _check_theme(template: Template) -> Iterable[TemplateProblem]:
         )
 
 
-def _check_compiles(template: Template, *, fonts_reported: bool) -> Iterable[TemplateProblem]:
+def _check_compiles(
+    template: Template, *, fonts_reported: bool, text_bounds_reported: bool
+) -> Iterable[TemplateProblem]:
     try:
         compile_card(CardGenerator().create_card_from_template(template))
     except (UnsupportedFeatureError, KeyError, ValueError) as e:
-        if not (fonts_reported and isinstance(e, UnknownFontError)):  # said once already
+        said_already = (fonts_reported and isinstance(e, UnknownFontError)) or (
+            text_bounds_reported and isinstance(e, TextOverflowError)
+        )
+        if not said_already:
             yield TemplateProblem("<compile>", str(e))

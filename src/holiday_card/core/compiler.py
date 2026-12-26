@@ -23,6 +23,7 @@ here; the hidden ``create --debug-emit-ir`` flag prints the result.
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,7 +36,7 @@ from holiday_card.core.ai_provenance import (
     photo_slot_refusal,
     require_sidecar,
 )
-from holiday_card.core.errors import UnsupportedFeatureError
+from holiday_card.core.errors import TextOverflowError, UnsupportedFeatureError
 from holiday_card.core.flatten import Flattener, flatten_transparency
 from holiday_card.core.images import ImageSourceError, probe_image
 from holiday_card.core.imposition import impose_letter
@@ -51,7 +52,9 @@ from holiday_card.core.models import (
     FontStyle,
     ImageElement,
     Line,
+    OverflowStrategy,
     Panel,
+    PanelPosition,
     PatternFill,
     Rectangle,
     RectangleClipMask,
@@ -61,6 +64,7 @@ from holiday_card.core.models import (
     TextElement,
     Triangle,
 )
+from holiday_card.core.printable_text import normalize_text, require_glyphs
 from holiday_card.core.render_ir import (
     AI_IMAGERY_METADATA_KEY,
     RGBA,
@@ -139,7 +143,7 @@ class CompileContext:
     **no bleed** (D7, #59), which is what ``preview``, ``--debug-emit-ir``
     and the ``letter`` export target use. Background bleed extension is
     capped at ``geometry.bleed_in``, so on this default page nothing
-    extends past the trim. POD targets pass a geometry with 0.125".
+    extends past the trim. POD targets pass a geometry with their own bleed.
     """
 
     geometry: PageGeometry = field(default_factory=PageGeometry.us_letter)
@@ -368,7 +372,11 @@ def _compile_panel(
             out.extend(emit(_compile_shape(element, panel), _element_label(panel, element)))
         elif kind == "text":
             assert isinstance(element, TextElement)  # narrowed via _flatten_and_sort
-            text_commands = _compile_text(element, panel, measurer)
+            text_commands = _compile_text(
+                _printable_copy(element, measurer), panel, measurer,
+                where=f"{where_panel}/{element.id}",
+            )
+            _require_drawn_glyphs(text_commands, f"{where_panel}/{element.id}", measurer)
             if fit is not None:
                 _warn_outside_safe_zone(
                     text_commands, fit, ctx.geometry, measurer,
@@ -412,6 +420,65 @@ def _require_known_font(font_id: str, where: str, measurer: TextMeasurer) -> Non
         raise UnknownFontError(
             f"unknown font {font_id!r} in {where}. Available: {', '.join(sorted(known))}"
         )
+
+
+def _printable_copy(text: TextElement, measurer: TextMeasurer) -> TextElement:
+    """Copy ``text`` with the surface that will be drawn normalized (#197).
+
+    Mirrors ``_compile_text_body``'s choice (letter, rich, plain) and gives
+    each part the font that draws it, so widths are measured on what prints.
+    """
+    from holiday_card.core.markdown import font_id_for_run
+
+    font_id = _styled_font_id(text)
+    letter = text.letter_content
+    if letter is not None and not letter.is_empty():
+        fonts = dict.fromkeys(("salutation", "body", "signoff", "signature", "postscript"), font_id)
+        fonts["signature"] = letter.signature_font_family or font_id
+        parts = {
+            # Stripped again: LetterContent did it before invisible characters went.
+            name: normalize_text(getattr(letter, name), font, measurer).strip()
+            for name, font in fonts.items()
+        }
+        # No content: a letter that normalizes to nothing must not fall through to it.
+        return text.model_copy(
+            update={"content": "", "letter_content": letter.model_copy(update=parts)}
+        )
+
+    if text.rich_content is not None:
+        family = text.font_family or "Helvetica"
+        paragraphs = [
+            paragraph.model_copy(update={"hard_lines": [
+                [
+                    run.model_copy(update={"text": normalize_text(
+                        run.text,
+                        font_id_for_run(family, bold=run.bold, italic=run.italic),
+                        measurer,
+                    ).replace("\n", " ")})  # lines are already split
+                    for run in line
+                ]
+                for line in paragraph.hard_lines
+            ]})
+            for paragraph in text.rich_content.paragraphs
+        ]
+        return text.model_copy(update={
+            "rich_content": text.rich_content.model_copy(update={"paragraphs": paragraphs})
+        })
+
+    return text.model_copy(update={"content": normalize_text(text.content, font_id, measurer)})
+
+
+def _require_drawn_glyphs(
+    commands: list[RenderCommand], where: str, measurer: TextMeasurer
+) -> None:
+    # Joined per font, in drawing order: one error lists every character of a font.
+    drawn: dict[str, str] = {}
+    for command in commands:
+        if isinstance(command, DrawText):
+            run = command.run
+            drawn[run.font_id] = drawn.get(run.font_id, "") + run.text
+    for font_id, text in drawn.items():
+        require_glyphs(text, font_id, where, measurer)
 
 
 def _panel_transform(panel: Panel) -> Transform:
@@ -603,8 +670,42 @@ def _warn_outside_safe_zone(
     """
     margin = geometry.safe_margin_pts
     art = (margin, margin, geometry.trim_width_pts - margin, geometry.trim_height_pts - margin)
-    stack = [fit.to_matrix()]
-    overshoot = 0.0
+    overshoot = max(
+        (
+            max(art[0] - x0, art[1] - y0, x1 - art[2], y1 - art[3])
+            for _, (x0, y0, x1, y1) in _ink_boxes(commands, measurer, fit.to_matrix())
+        ),
+        default=0.0,
+    )
+    if overshoot > _INK_TOLERANCE_PT:
+        warnings.warn(
+            SafeZoneWarning(
+                f"{where}: text crosses the safe zone by {overshoot / 72:.3f}\" "
+                f"(keep text {geometry.safe_margin_in}\" inside the trim; the cutter "
+                f"may trim it)"
+            ),
+            stacklevel=2,
+        )
+
+
+_Matrix = tuple[float, float, float, float, float, float]
+_Box = tuple[float, float, float, float]  # x0, y0, x1, y1
+
+_INK_TOLERANCE_PT = 0.01
+
+
+def _ink_boxes(
+    commands: list[RenderCommand],
+    measurer: TextMeasurer,
+    outer: _Matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+) -> list[tuple[TextRun, _Box]]:
+    """Each visible run with its ink box: advance width × ascent / descent.
+
+    Boxes go through ``outer`` and any group in ``commands`` (text rotation);
+    a turned box is reported as its upright bounds.
+    """
+    boxes: list[tuple[TextRun, _Box]] = []
+    stack = [outer]
     for cmd in commands:
         if isinstance(cmd, BeginGroup):
             stack.append(_compose(stack[-1], cmd.transform.to_matrix()))
@@ -622,22 +723,19 @@ def _warn_outside_safe_zone(
             ]
             xs = [p[0] for p in corners]
             ys = [p[1] for p in corners]
-            overshoot = max(
-                overshoot,
-                art[0] - min(xs), art[1] - min(ys), max(xs) - art[2], max(ys) - art[3],
-            )
-    if overshoot > 0.01:
-        warnings.warn(
-            SafeZoneWarning(
-                f"{where}: text crosses the safe zone by {overshoot / 72:.3f}\" "
-                f"(keep text {geometry.safe_margin_in}\" inside the trim; the cutter "
-                f"may trim it)"
-            ),
-            stacklevel=2,
-        )
+            boxes.append((run, (min(xs), min(ys), max(xs), max(ys))))
+    return boxes
 
 
-_Matrix = tuple[float, float, float, float, float, float]
+def _ink_inside(inked: list[tuple[TextRun, _Box]], box: _Box, rise: float = 0.0) -> bool:
+    """True when every ink box, moved up by ``rise``, is inside ``box``."""
+    return all(
+        x0 >= box[0] - _INK_TOLERANCE_PT
+        and y0 + rise >= box[1] - _INK_TOLERANCE_PT
+        and x1 <= box[2] + _INK_TOLERANCE_PT
+        and y1 + rise <= box[3] + _INK_TOLERANCE_PT
+        for _, (x0, y0, x1, y1) in inked
+    )
 
 
 def _compose(outer: _Matrix, inner: _Matrix) -> _Matrix:
@@ -1438,8 +1536,252 @@ def _compile_text(
     text: TextElement,
     panel: Panel,
     measurer: TextMeasurer,
+    *,
+    where: str,
 ) -> list[RenderCommand]:
-    """Compile one text element, wrapping it in a rotation group if needed.
+    """Compile one text element, fitted to its box or refused.
+
+    Only plain text that asks for ``truncate`` is left as laid out (#199,
+    #200). ``where`` names the element in the refusal.
+    """
+    commands = _lay_out_text(text, panel, measurer)
+    letter = text.letter_content is not None and not text.letter_content.is_empty()
+    plain = not letter and text.rich_content is None
+    if plain and text.overflow_strategy == OverflowStrategy.TRUNCATE:
+        return commands
+    return _fit_text(text, panel, commands, measurer, plain=plain, where=where)
+
+
+# Smallest size a letter is shrunk to (N5), and the default margin of a text box.
+_MIN_READABLE_PT = 9
+_BOX_MARGIN_IN = 0.5
+# Kept free beside cover text, and beside a text that has no width of its own.
+_NO_WIDTH_MARGIN_IN = 0.25
+# How closely the balanced width of cover lines is searched.
+_BALANCE_STEP_PT = 0.5
+
+
+def _fit_text(
+    text: TextElement,
+    panel: Panel,
+    commands: list[RenderCommand],
+    measurer: TextMeasurer,
+    *,
+    plain: bool,
+    where: str,
+) -> list[RenderCommand]:
+    """Keep ``commands``, or start higher, or shrink, or raise (N3, #199).
+
+    ``commands`` is the element's normal layout. It is returned untouched
+    when no word was lost and its ink is inside the box (N4). Otherwise each
+    whole size down to the minimum is wrapped to the width, ignoring
+    ``max_lines``, and moved up (never down) until its last line is in the
+    box. Rotated text never moves and only has to stay on the panel.
+
+    Cover text (plain, not on an inside panel) differs in four ways (#200):
+    it shrinks to ``min_font_size`` even below 9 pt, stays put only if it is
+    also inside the panel's sides, wraps before the panel edge whatever its
+    ``width``, and gets balanced lines when it is laid out again.
+
+    Raises:
+        TextOverflowError: nothing fits at the smallest readable size.
+    """
+    inked = _ink_boxes(commands, measurer)
+    if not inked:
+        return commands
+
+    panel_x, panel_y = inches_to_points(panel.x), inches_to_points(panel.y)
+    panel_box = (
+        panel_x, panel_y,
+        panel_x + inches_to_points(panel.width), panel_y + inches_to_points(panel.height),
+    )
+    rotated = text.rotation != 0
+    cover = plain and panel.position not in (
+        PanelPosition.INSIDE_LEFT, PanelPosition.INSIDE_RIGHT
+    )
+    limit_in = text.width or _room_beside_anchor(text, panel)
+    if cover:
+        limit_in = min(limit_in, _room_beside_anchor(text, panel))
+    limit = inches_to_points(limit_in)
+    if rotated:
+        box = today = panel_box
+    else:
+        bottom, top = _vertical_box(text, panel, [run for run, _ in inked], measurer)
+        share = {"left": 0.0, "center": 0.5, "right": 1.0}[text.alignment.value]
+        anchor = inches_to_points(panel.x + text.x)
+        left = anchor - share * limit
+        box = (left, bottom, left + limit, top)
+        today = (panel_box[0], bottom, panel_box[2], top)
+        if text.width:
+            width = inches_to_points(text.width)
+            left = anchor - share * width
+            right = left + width
+            if cover:
+                left, right = max(left, panel_box[0]), min(right, panel_box[2])
+            today = (left, bottom, right, top)
+
+    # Only plain text can lose words: to ``max_lines`` or an ellipsis.
+    complete = not plain or (
+        " ".join(run.text for run, _ in inked).split() == text.content.split()
+    )
+    if complete and _ink_inside(inked, today):
+        return commands
+
+    # Wrapping cannot take a line of only spaces; it prints like an empty one.
+    content = "\n".join(line if line.strip() else "" for line in text.content.split("\n"))
+
+    def lay_out(size: int, width_in: float = limit_in) -> list[RenderCommand]:
+        resized = text.model_copy(update={
+            "content": content,
+            "font_size": size, "min_font_size": size,
+            "width": max(width_in, 1e-6),  # 0 would mean "no width": one word per line
+            "overflow_strategy": OverflowStrategy.WRAP, "max_lines": None,
+        })
+        return _lay_out_text(resized, panel, measurer)
+
+    def rise_of(candidate: list[RenderCommand]) -> float:
+        lowest = min(ink[1] for _, ink in _ink_boxes(candidate, measurer))
+        return 0.0 if rotated else max(0.0, box[1] - lowest)
+
+    def balanced(size: int, best: list[RenderCommand]) -> list[RenderCommand]:
+        """``best`` laid out in the narrowest width that gives as many lines."""
+        too_narrow, wide_enough = 0.0, limit
+        while wide_enough - too_narrow > _BALANCE_STEP_PT:
+            middle = (too_narrow + wide_enough) / 2
+            narrower = lay_out(size, middle / 72)
+            if len(narrower) == len(best):
+                best, wide_enough = narrower, middle
+            else:
+                too_narrow = middle
+        return best
+
+    readable = text.min_font_size if cover else max(_MIN_READABLE_PT, text.min_font_size)
+    smallest = min(text.font_size, readable)
+    if limit_in > 0:
+        for size in range(text.font_size, smallest - 1, -1):
+            candidate = lay_out(size)
+            rise = rise_of(candidate)
+            if not _ink_inside(_ink_boxes(candidate, measurer), box, rise):
+                continue
+            if cover and not rotated:
+                candidate = balanced(size, candidate)
+                rise = rise_of(candidate)
+            return _raise_text(candidate, rise)
+
+    if rotated:
+        reason = f"it runs off the panel when rotated {text.rotation:g} degrees"
+    else:
+        reason = _overflow_reason(_ink_boxes(lay_out(smallest), measurer), box, panel_y)
+    raise TextOverflowError(
+        f"text does not fit in {where}: at {smallest} pt {reason}. "
+        "Shorten it, or use a template with more room."
+    )
+
+
+def _room_beside_anchor(text: TextElement, panel: Panel) -> float:
+    """Inches a text with no width may use before it nears the panel edge."""
+    to_left = text.x - _NO_WIDTH_MARGIN_IN
+    to_right = panel.width - text.x - _NO_WIDTH_MARGIN_IN
+    room = {
+        "left": to_right, "center": 2 * min(to_left, to_right), "right": to_left,
+    }[text.alignment.value]
+    return max(0.0, room)
+
+
+def _vertical_box(
+    text: TextElement, panel: Panel, runs: list[TextRun], measurer: TextMeasurer
+) -> tuple[float, float]:
+    """The box's bottom and top in points.
+
+    An unset edge is 0.5" inside the panel, widened to hold a line at the
+    template's own ``y`` in every font ``runs`` use, so text that prints
+    today never moves for the margin alone (N4).
+    """
+    metrics = [
+        measurer.ascent_descent(font_id, text.font_size)
+        for font_id in {run.font_id for run in runs}
+    ]
+    baseline = inches_to_points(panel.y + text.y)
+    if text.box_bottom is not None:
+        bottom = inches_to_points(panel.y + text.box_bottom)
+    else:
+        bottom = min(
+            inches_to_points(panel.y + _BOX_MARGIN_IN),
+            baseline + min(descent for _, descent in metrics),
+        )
+    if text.box_top is not None:
+        top = inches_to_points(panel.y + text.box_top)
+    else:
+        top = max(
+            inches_to_points(panel.y + panel.height - _BOX_MARGIN_IN),
+            baseline + max(ascent for ascent, _ in metrics),
+        )
+    return bottom, top
+
+
+def _raise_text(commands: list[RenderCommand], rise: float) -> list[RenderCommand]:
+    if rise == 0:
+        return commands
+    return [
+        cmd.model_copy(update={"run": cmd.run.model_copy(update={
+            "origin": Point(x=cmd.run.origin.x, y=cmd.run.origin.y + rise),
+        })})
+        if isinstance(cmd, DrawText) else cmd
+        for cmd in commands
+    ]
+
+
+def _overflow_reason(
+    inked: list[tuple[TextRun, _Box]], box: _Box, panel_y: float
+) -> str:
+    """The measurement that failed, for a layout that does not fit ``box``."""
+    lines: dict[float, list[tuple[TextRun, _Box]]] = {}
+    for run, ink in inked:
+        lines.setdefault(run.origin.y, []).append((run, ink))
+    width, widest = max(
+        (
+            (max(ink[2] for _, ink in line) - min(ink[0] for _, ink in line),
+             "".join(run.text for run, _ in line).strip())
+            for line in lines.values()
+        ),
+        key=lambda measured: measured[0],
+    )
+    if width > box[2] - box[0] + _INK_TOLERANCE_PT:
+        if len(widest) > 40:
+            widest = widest[:37] + "..."
+        return (
+            f"a line is {_inches_up(width)} in wide and the space is "
+            f"{_inches_down(box[2] - box[0])} in: '{widest}'"
+        )
+    ink_top = max(ink[3] for _, ink in inked)
+    height = ink_top - min(ink[1] for _, ink in inked)
+    if height > box[3] - box[1] + _INK_TOLERANCE_PT:
+        return (
+            f"it is {_inches_up(height)} in tall and the space is "
+            f"{_inches_down(box[3] - box[1])} in"
+        )
+    # Short enough, but the template starts it above its own box.
+    return (
+        f"it reaches {_inches_up(ink_top - panel_y)} in and box_top is "
+        f"{_inches_down(box[3] - panel_y)} in"
+    )
+
+
+# A size rounds up and a space down, so a near miss never reads as equal.
+def _inches_up(points: float) -> str:
+    return f"{math.ceil(points / 7.2 - 1e-6) / 10:.1f}"
+
+
+def _inches_down(points: float) -> str:
+    return f"{math.floor(max(0.0, points) / 7.2 + 1e-6) / 10:.1f}"
+
+
+def _lay_out_text(
+    text: TextElement,
+    panel: Panel,
+    measurer: TextMeasurer,
+) -> list[RenderCommand]:
+    """Lay one text element out where it is, in a rotation group if needed.
 
     A non-zero ``text.rotation`` wraps the element's ``DrawText``
     commands in ``BeginGroup(Transform(...))`` / ``EndGroup`` pivoted at
@@ -1570,9 +1912,15 @@ def _compile_rich_text(
     """Lay out a ``RichTextContent`` block into ``DrawText`` commands.
 
     Walks paragraphs → hard lines → wrapped lines → styled segments,
-    emitting one ``DrawText`` per styled segment with an x-offset
-    that places it after the previous segment on the same wrapped
-    line. Bold runs use the bold font_id (``font_id_for_run``).
+    emitting one ``DrawText`` per styled segment. Bold runs use the
+    bold font_id (``font_id_for_run``).
+
+    ``text.alignment`` applies to the whole line, never to its
+    segments. A line in one style keeps the element's ``align`` and
+    anchor. A line of several segments is emitted as ``align="left"``
+    runs laid end to end: with ``W`` the summed segment widths, the
+    first starts at the anchor (left), ``W / 2`` before it (center)
+    or ``W`` before it (right).
 
     Wrapping is greedy by word against ``text.width``. Hard line
     breaks (single newlines in the source) split inside paragraphs;
@@ -1606,29 +1954,36 @@ def _compile_rich_text(
                 hard_line, max_width_pt, font_family, font_size, measurer,
             )
             for wrapped in wrapped_lines:
-                # Emit one DrawText per styled segment on this line,
-                # x-offset by the cumulative width of preceding segments.
+                font_ids = [
+                    font_id_for_run(font_family, bold=run.bold, italic=run.italic)
+                    for run in wrapped
+                ]
+                widths = [
+                    measurer.string_width(run.text, font_id, font_size)
+                    for run, font_id in zip(wrapped, font_ids, strict=True)
+                ]
+                start_x, run_align = abs_x, align
+                if len(wrapped) > 1:
+                    run_align = "left"
+                    if align == "center":
+                        start_x -= sum(widths) / 2
+                    elif align == "right":
+                        start_x -= sum(widths)
                 offset = 0.0
-                for run in wrapped:
-                    font_id = font_id_for_run(
-                        font_family, bold=run.bold, italic=run.italic,
-                    )
-                    seg_width = measurer.string_width(
-                        run.text, font_id, font_size,
-                    )
+                for run, font_id, width in zip(wrapped, font_ids, widths, strict=True):
                     commands.append(
                         DrawText(
                             run=TextRun(
                                 text=run.text,
-                                origin=Point(x=abs_x + offset, y=cursor_y),
+                                origin=Point(x=start_x + offset, y=cursor_y),
                                 font_id=font_id,
                                 size_pt=float(font_size),
                                 color=color,
-                                align=align,  # type: ignore[arg-type]
+                                align=run_align,  # type: ignore[arg-type]
                             ),
                         )
                     )
-                    offset += seg_width
+                    offset += width
                 cursor_y -= line_height
     return commands
 
@@ -1642,70 +1997,72 @@ def _wrap_styled_runs(
 ) -> list[list]:
     """Greedy word-wrap a sequence of styled runs into lines.
 
-    Each input run carries its own ``bold`` flag; the wrapping
-    measures each word in its own font (regular vs bold) so the
-    wrap point is correct even when a long bold span shoves text
-    onto the next line.
+    A *word* is everything between two spaces in the source, across
+    style changes: ``*March*.`` and ``un*believ*able`` are one word
+    each, made of several styled pieces. Lines break only between
+    words, and each piece is measured in its own font. A word wider
+    than the line sits alone on its line and overflows.
 
-    Output is a list of lines; each line is a list of styled runs
-    (the input runs may be split further if a single word starts a
-    new line). Empty lines are filtered.
+    Spaces come only from the source. The space before a word opens
+    that word's first piece (and is measured in its font); it is
+    dropped when the word starts a new line after a wrap. Repeated
+    spaces collapse to one. Only ``" "`` separates words, so a tab or
+    a non-breaking space stays inside its word.
+
+    Output is a list of lines; each line is a list of styled runs,
+    with neighbouring pieces in the same style merged. Empty lines
+    are filtered. With an infinite ``max_width_pt`` the source runs
+    come back unchanged as one line.
     """
     from holiday_card.core.markdown import StyledRun, font_id_for_run
 
     if max_width_pt == float("inf"):
         return [runs]  # unconstrained — emit as one line
 
-    lines: list[list] = []
-    current_line: list = []
-    current_width = 0.0
-
-    for run in runs:
-        font_id = font_id_for_run(
-            font_family, bold=run.bold, italic=run.italic,
-        )
-        # Split on whitespace but keep visible spacing — reassemble
-        # with a space between words.
-        words = run.text.split(" ")
-        # Track whether we're at a "word boundary" inside the run
-        # (the first word doesn't need a leading space; subsequent
-        # words do, IF there's already content on the current line).
-        for i, word in enumerate(words):
-            if word == "":
-                continue  # collapsed multi-space; skip
-            # Build the candidate text including the inter-word space
-            # if this isn't the very first thing on the line.
-            needs_leading_space = bool(current_line) or i > 0
-            candidate = (" " + word) if needs_leading_space else word
-            candidate_width = measurer.string_width(candidate, font_id, font_size)
-
-            if current_width + candidate_width > max_width_pt and current_line:
-                # Wrap: flush the current line and start a new one
-                # with this word at column 0.
-                lines.append(current_line)
-                current_line = []
-                current_width = 0.0
-                candidate = word
-                candidate_width = measurer.string_width(candidate, font_id, font_size)
-
-            # Append: merge with the previous run if same style, else
-            # start a new styled segment on this line.
-            same_style = (
-                current_line
-                and current_line[-1].bold == run.bold
-                and current_line[-1].italic == run.italic
+    def width_of(pieces: list[StyledRun]) -> float:
+        return sum(
+            measurer.string_width(
+                piece.text,
+                font_id_for_run(font_family, bold=piece.bold, italic=piece.italic),
+                font_size,
             )
-            if same_style:
-                merged = StyledRun(
-                    text=current_line[-1].text + candidate,
-                    bold=run.bold, italic=run.italic,
-                )
-                current_line[-1] = merged
+            for piece in pieces
+        )
+
+    # Words as (has a space before it, styled pieces without that space).
+    words: list[tuple[bool, list[StyledRun]]] = []
+    word_open = space_before = False
+    for run in runs:
+        for i, chunk in enumerate(run.text.split(" ")):
+            if i > 0:  # crossed a space: the current word ends here
+                word_open, space_before = False, True
+            if not chunk:
+                continue
+            if not word_open:
+                words.append((space_before, []))
+                word_open, space_before = True, False
+            words[-1][1].append(run.model_copy(update={"text": chunk}))
+
+    lines: list[list[StyledRun]] = []
+    current_line: list[StyledRun] = []
+    current_width = 0.0
+    for has_space, word in words:
+        pieces = word
+        if has_space:
+            first = word[0].model_copy(update={"text": " " + word[0].text})
+            pieces = [first, *word[1:]]
+        width = width_of(pieces)
+        if current_line and current_width + width > max_width_pt:
+            lines.append(current_line)
+            current_line, current_width = [], 0.0
+            pieces, width = word, width_of(word)
+        current_width += width
+        for piece in pieces:
+            last = current_line[-1] if current_line else None
+            if last and (last.bold, last.italic) == (piece.bold, piece.italic):
+                current_line[-1] = last.model_copy(update={"text": last.text + piece.text})
             else:
-                current_line.append(StyledRun(
-                    text=candidate, bold=run.bold, italic=run.italic,
-                ))
-            current_width += candidate_width
+                current_line.append(piece)
 
     if current_line:
         lines.append(current_line)

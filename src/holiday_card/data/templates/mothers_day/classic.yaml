@@ -56,6 +56,8 @@ panels:
         x: 2.125
         y: 3.0
         width: 3.75
+        box_top: 4.6
+        box_bottom: 2.5
         font_family: "PlayfairDisplay"  # editorial display serif fits the elegant rose palette
         font_size: 30
         font_style: "italic"

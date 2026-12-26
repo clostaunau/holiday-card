@@ -11,9 +11,11 @@ verifies:
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
+import pikepdf
 import pytest
 from PIL import Image
 
@@ -25,11 +27,14 @@ from holiday_card.core.per_panel import build_per_panel_card, build_per_panel_co
 from holiday_card.core.render_ir import BeginGroup, DrawImage, EndGroup, RenderCommand
 from holiday_card.core.templates import discover_templates
 from holiday_card.renderers.png_backend import PNGRenderer
+from holiday_card.utils.measurements import PageGeometry
 from rasterize import rasterize_pdf
 
 # Christmas-classic is the canonical half-fold card used by every other
 # integration test; reuse it here so the per-panel suite shares fixtures.
 TEMPLATE_ID = "christmas-classic"
+
+_A6 = PageGeometry.moo_a6()
 
 # The four panel filenames the generator emits for a half-fold card.
 EXPECTED_FILENAMES = {"front", "back", "inside-left", "inside-right"}
@@ -105,8 +110,7 @@ class TestMooA6:
         assert stems == EXPECTED_FILENAMES
 
     def test_each_pdf_is_a6_size(self, tmp_path: Path) -> None:
-        # A6 is 4.13" x 5.83" → 297.36 x 419.76 pt trim + 0.125" bleed
-        # → 315.36 x 437.76 pt media box.
+        # The target's trim + 2 x bleed; the size itself is pinned below.
         out_dir = tmp_path / "moo-a6"
         gen = CardGenerator()
         card = gen.create_card(template_id=TEMPLATE_ID)
@@ -132,8 +136,24 @@ class TestMooA6:
             media = _box(data, b"MediaBox")
             trim = _box(data, b"TrimBox")
             assert media != trim, f"{pdf.name}: MediaBox and TrimBox are identical"
-            # Trim sits inside the MediaBox at (bleed, bleed) = (9, 9).
-            assert trim[0] == 9.0 and trim[1] == 9.0
+            # Trim sits inside the MediaBox at (bleed, bleed).
+            assert trim[:2] == pytest.approx((_A6.bleed_pts, _A6.bleed_pts), abs=0.001)
+
+    def test_pdf_boxes_match_moos_published_size(self, tmp_path: Path) -> None:
+        # #196. Literal on purpose: MOO UK's bleed area and trim, read 2026-12-24.
+        gen = CardGenerator()
+        card = gen.create_card(template_id=TEMPLATE_ID)
+        written = gen.generate(card, tmp_path / "moo-a6", target="moo-a6")
+        assert len(written) == 4
+        expected = {
+            "/MediaBox": (109.0, 152.0), "/BleedBox": (109.0, 152.0), "/TrimBox": (105.0, 148.0),
+        }
+        for path in written:
+            with pikepdf.open(path) as pdf:
+                for key, size_mm in expected.items():
+                    x0, y0, x1, y1 = (float(v) for v in pdf.pages[0][key])
+                    got = ((x1 - x0) / 72 * 25.4, (y1 - y0) / 72 * 25.4)
+                    assert got == pytest.approx(size_mm, abs=0.01), f"{path.name} {key}"
 
     def test_each_pdf_is_a_valid_nonempty_file(self, tmp_path: Path) -> None:
         out_dir = tmp_path / "moo-a6"
@@ -261,8 +281,8 @@ class TestFoldMarksGate:
 # ---------------------------------------------------------------------------
 
 _DPI = 72
-_A6_FILL_S = 5.83 / 5.5
-_A6_OFFSET_X_PT = (4.13 * 72 - 4.25 * 72 * _A6_FILL_S) / 2
+_A6_FILL_S = _A6.trim_height_in / 5.5
+_A6_OFFSET_X_PT = (_A6.trim_width_pts - 4.25 * 72 * _A6_FILL_S) / 2
 _PANEL_STEMS = {
     "front": "front", "back": "back",
     "inside_left": "inside-left", "inside_right": "inside-right",
@@ -363,8 +383,8 @@ class TestMooA6Photo:
         moo = Image.open(tmp_path / "moo" / "front.png").convert("RGB")
         nat = Image.open(tmp_path / "native" / "front.png").convert("RGB")
         photo = nat.getpixel((round(nx_pt + 9), nat.size[1] - round(ny_pt + 9)))
-        px = round(nx_pt * _A6_FILL_S + _A6_OFFSET_X_PT + 9)
-        py = moo.size[1] - round(ny_pt * _A6_FILL_S + 9)
+        px = round(nx_pt * _A6_FILL_S + _A6_OFFSET_X_PT + _A6.bleed_pts)
+        py = moo.size[1] - round(ny_pt * _A6_FILL_S + _A6.bleed_pts)
         pixel = moo.getpixel((px, py))
         assert not _close(photo, _rgb(front.background_color), tol=10), photo
         assert _close(pixel, photo, tol=12), (pixel, photo)
@@ -394,28 +414,32 @@ def test_moo_a6_has_no_white_band_the_native_panel_lacks(
     card = gen.create_card(template_id=template_id)
     gen.generate(card, tmp_path / "moo", target="moo-a6")
     gen.generate(card, tmp_path / "native", target="per-panel-pdf")
-    bleed = 9
+    nat_bleed = 9
+    moo_bleed = _A6.bleed_pts  # not a whole number of pixels: the trim rounds inward
     for panel in card.panels:
         stem = _PANEL_STEMS[panel.position.value]
         moo = Image.open(tmp_path / "moo" / f"{stem}.png").convert("RGB")
         nat = Image.open(tmp_path / "native" / f"{stem}.png").convert("RGB")
         mw, mh = moo.size
         nw, nh = nat.size
-        moo_trim = (bleed, bleed, mw - bleed, mh - bleed)
-        nat_trim = (bleed, bleed, nw - bleed, nh - bleed)
+        moo_trim = (
+            math.ceil(moo_bleed), math.ceil(moo_bleed),
+            math.floor(mw - moo_bleed), math.floor(mh - moo_bleed),
+        )
+        nat_trim = (nat_bleed, nat_bleed, nw - nat_bleed, nh - nat_bleed)
         nat_white_rows = _white_lines(nat, "row", nat_trim)
         nat_white_cols = _white_lines(nat, "col", nat_trim)
         for r in _white_lines(moo, "row", moo_trim):
-            y_trim = (mh - bleed) - (r + 0.5)           # pt above the trim bottom
+            y_trim = (mh - moo_bleed) - (r + 0.5)       # pt above the trim bottom
             native_y = y_trim / _A6_FILL_S
-            nr = round((nh - bleed) - native_y - 0.5)
+            nr = round((nh - nat_bleed) - native_y - 0.5)
             assert {nr - 1, nr, nr + 1} & nat_white_rows, (
                 f"{panel.position.value}: moo-a6 row {r} is white, native row {nr} is not"
             )
         for c in _white_lines(moo, "col", moo_trim):
-            x_trim = (c + 0.5) - bleed
+            x_trim = (c + 0.5) - moo_bleed
             native_x = (x_trim - _A6_OFFSET_X_PT) / _A6_FILL_S
-            nc = round(native_x + bleed - 0.5)
+            nc = round(native_x + nat_bleed - 0.5)
             assert {nc - 1, nc, nc + 1} & nat_white_cols, (
                 f"{panel.position.value}: moo-a6 column {c} is white, native column {nc} is not"
             )

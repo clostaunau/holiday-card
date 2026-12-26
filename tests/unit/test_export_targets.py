@@ -9,6 +9,7 @@ from holiday_card.core.export_targets import (
     ExportTargetNotFoundError,
     get_target,
 )
+from holiday_card.utils.measurements import PageGeometry
 
 
 class TestRegistry:
@@ -29,12 +30,18 @@ class TestRegistry:
         target = get_target("moo-a6")
         assert target.layout == "per-panel"
         assert target.panel_fit == "fill"
+        # The size itself is pinned once, in test_measurements.py.
+        assert target.geometry == PageGeometry.moo_a6()
+
+    def test_moo_a6_entry_agrees_with_its_geometry(self) -> None:
+        # #196: the entry used to keep the 0.125" default next to its own geometry.
+        target = get_target("moo-a6")
         assert target.geometry is not None
-        # A6 trim is approximately 4.13" x 5.83"
-        assert target.geometry.trim_width_in == 4.13
-        assert target.geometry.trim_height_in == 5.83
-        # Bleed is 0.125" (industry standard)
-        assert target.geometry.bleed_in == 0.125
+        assert target.bleed_in == target.geometry.bleed_in
+        for stated in ("105", "148", "2 mm"):
+            assert stated in target.description
+        for stale in ("0.125", "direct MOO submission"):
+            assert stale not in target.description
 
     def test_letter_is_native_fit(self) -> None:
         assert get_target("letter").panel_fit == "native"

@@ -1,12 +1,12 @@
 # holiday-card — Development Guidelines
 
-Last updated: 2026-09-30. Wave 2 architecture refactor is **complete**.
+Last updated: 2026-12-26. Wave 2 architecture refactor is **complete**.
 Of the five industry-panel leapfrogs, **L1 (POD prepress), L2-engineering
 (curated taste layer), L3 (AI imagery — authoring-time `ai-asset generate`
 in its narrow, hard-railed form), L4 (cards-as-code identity), and L5
-(template microsite) are shipped**; only L2-illustrator (needs a human
-contractor) remains. Codebase is at v1.3.0 with all CI quality gates
-blocking.
+(template microsite) are shipped**. Codebase is at v1.3.0 with all CI
+quality gates blocking. What is left to do is listed in one place: the
+README's [Open work](README.md#open-work).
 
 ## TL;DR for a fresh session
 
@@ -22,7 +22,7 @@ Three renderers consume the same IR: `IRReportLabRenderer` (PDF, default),
 `SVGRenderer`, `PNGRenderer`. Adding a fourth backend is the same pattern.
 
 ```bash
-pipx install holiday-card           # canonical user install
+pipx install "git+https://github.com/clostaunau/holiday-card.git"   # user install (git, Python 3.11+; not on PyPI)
 uv sync --extra dev                 # hacking: locked deps from uv.lock (`pip install -e ".[dev]"` still works, unpinned)
 holiday-card create christmas-classic -m "Merry Christmas!"     # writes a PDF
 holiday-card create christmas-classic --format svg              # writes an SVG
@@ -96,6 +96,7 @@ src/holiday_card/
     text_utils.py       # Text measurement primitives
     text_fitting.py     # Overflow strategies (extracted Wave 2 Step 2a)
     text_measure.py     # TextMeasurer Protocol + default registry: the compiler's only font-metrics seam (#75)
+    printable_text.py   # normalize_text (NFC, invisible characters, spaces) + require_glyphs: refuse what the font lacks (#197)
     render_ir.py        # The 11-command IR (Wave 2 Step 1)
     compiler.py         # Card → list[RenderCommand] (Wave 2 Step 2b)
     export_targets.py   # Named print targets for --export-for
@@ -186,6 +187,7 @@ tests/
   ai_fixtures.py        # bake_fake_ai_asset: a real marked asset + sidecar, no network (#144)
   rasterize.py          # Shared pypdfium2 PDF rasterizer (conformance + visual gate)
   ast_imports.py        # The one AST import walker
+  letter_fixture.py     # The 143-word inside letter as Markdown, plain text and letter flags (#199)
 LICENSE                 # MIT
 scripts/                # Stand-alone helpers used by CI/Actions
                         #   render_changed_templates.py — powers .github/workflows/render-cards.yml
@@ -198,7 +200,8 @@ scripts/                # Stand-alone helpers used by CI/Actions
                         #   make_openrouter_fixtures.py — writes the image-bearing OpenRouter
                         #     response fixtures + golden request deterministically (dev-only, #149)
 .github/workflows/      # CI: ci.yml (lint/type/test → build → smoke of the installed wheel;
-                        #     `audit` = pip-audit of the uv.lock export, fails on any known CVE)
+                        #     `audit` = pip-audit of the uv.lock export, fails on any known CVE
+                        #     except dated, justified ignores)
                         #     render-cards.yml (PR-comment card previews; job summary on fork PRs)
                         #     microsite.yml (build + deploy gallery to GitHub Pages)
                         #     latest-deps.yml (weekly unpinned canary + weekly lock audit)
@@ -242,7 +245,10 @@ a constraint.
 ### Releasing
 
 The version lives only in `src/holiday_card/__init__.py` (`__version__`;
-`pyproject.toml` reads it via `[tool.hatch.version]`). A release is a tag:
+`pyproject.toml` reads it via `[tool.hatch.version]`).
+
+**PyPI publishing is deferred (N1). Do not push a `v*` tag until the owner
+lifts this.** Once lifted, a release is a tag:
 
 1. Bump `__version__` in `src/holiday_card/__init__.py`.
 2. Add a `## vX.Y.Z — "…" — YYYY-MM-DD` section to `RELEASE_NOTES.md`
@@ -323,8 +329,8 @@ included, under every element, #153), fold lines, identity
 or rotation-only group transforms, and **bleed extension** on edges
 that touch the page trim (`card.bleed` / `panel.bleed` default to
 0.125", capped at the page geometry's bleed: the default `letter`
-page has **no bleed** so nothing extends, while the POD targets carry
-0.125", D7 / #59). **All 21 shipped templates currently compile
+page has **no bleed** so nothing extends, while `per-panel-pdf` carries
+0.125" and `moo-a6` 2 mm, D7 / #59 / #196). **All 21 shipped templates currently compile
 cleanly:**
 
 ```
@@ -343,9 +349,9 @@ miscarriage-spare         pet-loss-spare
 Remaining gaps (out-of-scope features, each raises
 `UnsupportedFeatureError` rather than silently dropping content):
 SVG path **arc** commands (`A`/`a` — no shipped template uses arcs),
-photo `effects` / `frame_style`, text
-`font_file`; an unknown `font_family` raises `UnknownFontError` (a
-subclass). **Fail loud, not silent** is the convention.
+photo `effects` / `frame_style`, `ImageElement` auto-sizing
+(width/height = None), text `font_file`; an unknown `font_family`
+raises `UnknownFontError` (a subclass). **Fail loud, not silent** is the convention.
 
 To support a new feature: extend `core/compiler.py` to lower the
 relevant `Card` field into IR commands, then make sure each backend
@@ -403,18 +409,11 @@ template editing; a JSON "render plan" backend for downstream tooling.
   non-loopback sockets unless marked `live_ai` (autouse guard in
   `tests/conftest.py`, #143)
 
-## Known issues (good first tasks for a fresh session)
+## Known issues
 
-- **Out-of-scope compiler features (genuinely deferred, not bugs):**
-  SVG path arc commands (`A`/`a` — no shipped template uses arcs),
-  photo `effects` / `frame_style`, and `ImageElement` auto-sizing
-  (width/height = None). All raise `UnsupportedFeatureError` at
-  compile time — the "fail loud, not silent" convention.
-- **L2 illustrator commission is the outstanding strategic item:**
-  Not a code task — the panel's recommendation in
-  `consensus-general.md` is to commission ~30 hand-illustrated SVG
-  motifs in one opinionated voice and migrate the shipped templates
-  to use them. Needs a contractor, not a PR.
+Open work, including known defects, is listed only in the README:
+[Open work](README.md#open-work). Compiler limits that are out of scope
+are under "Remaining gaps" above.
 
 ## Gotchas (rules that bite)
 
@@ -456,6 +455,26 @@ template editing; a JSON "render plan" backend for downstream tooling.
   checks live in `compiler.embedded_ai_assets` and `fill_photo_slots`,
   both through `ai_provenance.require_sidecar` (#144). Tests bake one with
   `tests/ai_fixtures.bake_fake_ai_asset`.
+- All text is fitted or refused by `_fit_text` in `core/compiler.py`
+  (`TextOverflowError`, exit 2), except plain text with
+  `overflow_strategy: truncate`. Text that fits must not move, and
+  `max_lines` never drops words. The compiler does not look for
+  obstacles: a greeting or message near art, a photo or a subtitle needs
+  `box_top` / `box_bottom` (#199, #200).
+- A new curated sentiment or template changes the counts in
+  `tests/unit/test_cover_lines_fit.py` (#200).
+- A `TextMeasurer` fake needs `missing_glyphs` (return `()` for "draws
+  everything"). A new text surface must also be added to
+  `_printable_copy`, which normalizes text before layout (#197).
+- Runs on a mixed-style Markdown line are always `align="left"` in the IR;
+  only a one-run line carries the element's `align` (#198).
+- A new font file needs a unique ReportLab face name
+  (`font_registry._try_register` sets it): ReportLab silently reuses the
+  first face with the same PostScript name (#194).
+- Regenerating `placeholder-photo.jpg` means adding its SHA-256 to
+  `PLACEHOLDER_PHOTO_SHA256` in `core/images.py`. The unfilled-slot
+  warning belongs in `CardGenerator.generate()`, or `preview` and the
+  gallery build start warning (#195).
 
 ## Engineering log
 
@@ -508,10 +527,11 @@ the panel has already weighed in on most of the obvious moves.
 - **Audience: stay Tyler-first** (engineer-using-the-CLI). Sandy
   (the DIY-crafter persona) is well-served by Canva/Cricut. Don't
   pivot to a Canva-clone.
-- **Sequencing: leapfrogs before features.** Bleed/CMYK, illustrator
-  commission, and sentiment library all came BEFORE AI imagery — which
-  is why L1 + L2-engineering shipped first and L3 only landed once they
-  were in place. Hold the same line for any future big feature.
+- **Sequencing: leapfrogs before features.** Bleed/CMYK and the
+  sentiment library came BEFORE AI imagery — which is why L1 +
+  L2-engineering shipped first and L3 only landed once they were in
+  place. The illustrator commission has not happened (see the README's
+  open work). Hold the same line for any future big feature.
 - **Hard rails on AI imagery (now enforced in code):** sympathy /
   bereavement / religious iconography / photo-card slots / recognizable
   likenesses default to refuse with a `--i-know-what-im-doing` override.

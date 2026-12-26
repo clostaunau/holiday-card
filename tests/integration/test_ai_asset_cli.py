@@ -160,15 +160,15 @@ class TestHappyPath:
         assert out.exists()
         assert out.with_suffix(".license.yaml").exists()
         # The print-aware size was used (A6 trim+bleed >> 1024).
-        assert fake_client.calls[0]["shape"] == PixelSize(1328, 1824)
+        assert fake_client.calls[0]["shape"] == PixelSize(1296, 1808)
         # The provider-reported cost is surfaced as such.
         assert "Cost: $0.13 (reported)" in _plain(result.output)
         # The written size, not the request size, is reported.
-        assert "1314x1824px" in result.output
-        assert "300.0 PPI native" in result.output
+        assert "1288x1796px" in result.output
+        assert "301.9 PPI native" in result.output
         assert "below 300" not in result.output
         with Image.open(out) as img:
-            assert img.size == (1314, 1824)
+            assert img.size == (1288, 1796)
 
     def test_low_native_ppi_is_warned_and_written_size_reported(
         self,
@@ -192,13 +192,13 @@ class TestHappyPath:
         )
         assert result.exit_code == 0, result.output
         assert client.calls[0]["shape"] == PixelSize(1024, 1536)
-        assert "1314x1824px" in result.output
+        assert "1288x1796px" in result.output
         assert "1024x1536" not in result.output.split("Size:")[1].splitlines()[0]
-        assert "233.8 PPI" in result.output
+        assert "238.5 PPI" in result.output
         assert "below 300" in result.output
         # The asset is still written.
         with Image.open(out) as img:
-            assert img.size == (1314, 1824)
+            assert img.size == (1288, 1796)
 
 
 @pytest.mark.usefixtures("isolated_config", "fake_client")
@@ -736,7 +736,7 @@ class TestProviderAndModel:
         result = runner.invoke(app, _moo_args(reference_png, tmp_path / "x.png"))
         assert result.exit_code == 0, result.output
         assert calls == [{"provider": AIProvider.OPENAI, "model": "gpt-image-2"}]
-        assert client.calls[0]["shape"] == PixelSize(1328, 1824)
+        assert client.calls[0]["shape"] == PixelSize(1296, 1808)
 
     def test_model_flag_sizes_for_that_model(
         self, runner: CliRunner, tmp_path: Path, reference_png: Path, factory: tuple
@@ -877,9 +877,9 @@ class TestPanelBackground:
             runner, reference_png, out, ["--export-for", "moo-a6", "--for-panel-background"]
         )
         assert result.exit_code == 0, result.output
-        assert "1427x1824px" in result.output
+        assert "1398x1796px" in result.output
         with Image.open(out) as img:
-            assert img.size == (1427, 1824)
+            assert img.size == (1398, 1796)
         record = read_sidecar(out)
         assert (record.purpose, record.export_target) == ("panel_background", "moo-a6")
 
@@ -892,7 +892,7 @@ class TestPanelBackground:
         result = self._run(runner, reference_png, out, ["--export-for", "moo-a6"])
         assert result.exit_code == 0, result.output
         with Image.open(out) as img:
-            assert img.size == (1314, 1824)
+            assert img.size == (1288, 1796)
         record = read_sidecar(out)
         assert (record.purpose, record.export_target) == ("page", "moo-a6")
 
@@ -906,8 +906,8 @@ class TestPanelBackground:
         )
         assert result.exit_code == 0, result.output
         with Image.open(out) as img:
-            # s = 5.83/7; 5·s + 0.25 = 4.414 in → 1325 px; 7·s + 0.25 = 6.08 in.
-            assert img.size == (1325, 1824)
+            # s = 148 mm / 7 in; 5·s + 4 mm = 4.320 in → 1296 px; 7·s + 4 mm = 152 mm.
+            assert img.size == (1296, 1796)
 
     def test_panel_size_needs_for_panel_background(
         self, runner: CliRunner, tmp_path: Path, reference_png: Path,

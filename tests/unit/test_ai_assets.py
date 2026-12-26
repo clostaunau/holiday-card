@@ -40,6 +40,7 @@ from holiday_card.core.ai_assets import (
     RequestShape,
     aspect_ratio_value,
     build_ai_request,
+    build_panel_background_request,
     choose_aspect_shape,
     choose_request_shape,
     choose_request_size,
@@ -119,6 +120,17 @@ def _consented(tmp_path: Path) -> Path:
     return path
 
 
+def _page_dims(target: str) -> dict[str, float]:
+    """The trim and bleed the CLI passes to ``build_ai_request`` for ``target``."""
+    geom = REGISTRY[target].geometry
+    assert geom is not None
+    return {
+        "trim_width_in": geom.trim_width_in,
+        "trim_height_in": geom.trim_height_in,
+        "bleed_in": geom.bleed_in,
+    }
+
+
 def _small_request() -> AIRequest:
     return AIRequest(
         prompt="watercolor pine bough border",
@@ -134,61 +146,129 @@ def _small_request() -> AIRequest:
 
 # --- Sizing -----------------------------------------------------------------
 
+# Models grouped as in the #196 bake table.
+_FLEXIBLE = ("gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare")
+_FIXED = ("gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5")
+_TIERED = (
+    "google/gemini-3-pro-image", "google/gemini-3.1-flash-image", "bytedance-seed/seedream-4.5",
+)  # fmt: skip
+_UNTIERED = (
+    "black-forest-labs/flux.2-pro", "openai/gpt-image-2", "openai/gpt-image-2.5-sunburst",
+)  # fmt: skip
+
 
 class TestBuildAIRequest:
     def test_target_is_exact_trim_plus_bleed_at_300_dpi(self) -> None:
-        # MOO A6: trim 4.13x5.83 + 0.125 bleed each side, generate at
+        # MOO A6: trim 105x148 mm + 2 mm bleed each side, generate at
         # trim + 2*bleed so the model paints into the bleed band.
         req = build_ai_request(
             prompt="x",
-            trim_width_in=4.13,
-            trim_height_in=5.83,
-            bleed_in=0.125,
+            **_page_dims("moo-a6"),
             dpi=300,
             provider=AIProvider.OPENAI,
             model="gpt-image-2",
         )
-        # 4.38in * 300 = 1314 and 6.08in * 300 = 1824: the baked file is
-        # exactly this, not /16-rounded (1312 would be 299.5 PPI).
-        assert (req.width_px, req.height_px) == (1314, 1824)
+        # 109 x 152 mm at 300 PPI is 1287.4 x 1795.3 px: the baked file is
+        # that rounded up, not /16-rounded (1280 would be 298 PPI).
+        assert (req.width_px, req.height_px) == (1288, 1796)
         assert req.dpi == 300
+
+    @pytest.mark.parametrize(
+        ("target", "size"), [("moo-a6", (1288, 1796)), ("letter", (2550, 3300))]
+    )
+    def test_page_bake_never_prints_below_300_ppi(
+        self, target: str, size: tuple[int, int]
+    ) -> None:
+        # #196: round() would bake 1287 x 1795 for moo-a6, and `create` would warn.
+        dims = _page_dims(target)
+        req = build_ai_request(
+            prompt="x", **dims, provider=AIProvider.OPENAI, model="gpt-image-2"
+        )
+        assert (req.width_px, req.height_px) == size
+        assert req.width_px / (dims["trim_width_in"] + 2 * dims["bleed_in"]) >= 300
+        assert req.height_px / (dims["trim_height_in"] + 2 * dims["bleed_in"]) >= 300
+
+    @pytest.mark.parametrize(
+        ("panel", "provider", "models", "written", "shape"),
+        [
+            (None, AIProvider.OPENAI, _FLEXIBLE, (1288, 1796), PixelSize(1296, 1808)),
+            (None, AIProvider.OPENAI, _FIXED, (1288, 1796), PixelSize(1024, 1536)),
+            (None, AIProvider.OPENROUTER, _TIERED, (1288, 1796), AspectSize("3:4", "2K")),
+            (None, AIProvider.OPENROUTER, _UNTIERED, (1288, 1796), AspectSize("3:4", None)),
+            ((4.25, 5.5), AIProvider.OPENAI, _FLEXIBLE, (1398, 1796), PixelSize(1408, 1808)),
+            ((4.25, 5.5), AIProvider.OPENAI, _FIXED, (1398, 1796), PixelSize(1024, 1536)),
+            ((4.25, 5.5), AIProvider.OPENROUTER, _TIERED, (1398, 1796), AspectSize("4:5", "2K")),
+            ((4.25, 5.5), AIProvider.OPENROUTER, _UNTIERED, (1398, 1796), AspectSize("3:4", None)),
+            ((5.0, 7.0), AIProvider.OPENAI, _FLEXIBLE, (1296, 1796), PixelSize(1296, 1808)),
+            # The issue's table gives no request shape for these two: written size only.
+            ((5.0, 7.0), AIProvider.OPENAI, _FIXED, (1296, 1796), None),
+            ((5.0, 7.0), AIProvider.OPENROUTER, _TIERED + _UNTIERED, (1296, 1796), None),
+        ],
+        ids=[
+            "page-openai-flexible", "page-openai-fixed",
+            "page-openrouter-tiered", "page-openrouter-untiered",
+            "panel-openai-flexible", "panel-openai-fixed",
+            "panel-openrouter-tiered", "panel-openrouter-untiered",
+            "panel-5x7-openai-flexible", "panel-5x7-openai-fixed", "panel-5x7-openrouter",
+        ],
+    )  # fmt: skip
+    def test_moo_a6_bake_table(
+        self,
+        panel: tuple[float, float] | None,
+        provider: AIProvider,
+        models: tuple[str, ...],
+        written: tuple[int, int],
+        shape: RequestShape | None,
+    ) -> None:
+        for model in models:
+            if panel is None:
+                req = build_ai_request(
+                    prompt="x", **_page_dims("moo-a6"), provider=provider, model=model
+                )
+            else:
+                req = build_panel_background_request(
+                    prompt="x", target=REGISTRY["moo-a6"],
+                    panel_width_in=panel[0], panel_height_in=panel[1],
+                    provider=provider, model=model,
+                )  # fmt: skip
+            assert (req.width_px, req.height_px) == written, model
+            if shape is not None:
+                assert req.shape == shape, model
+
+    def test_moo_a6_bake_table_covers_every_model(self) -> None:
+        assert set(_FLEXIBLE + _FIXED) == set(MODEL_SIZE_POLICIES)
+        assert set(_TIERED + _UNTIERED) == set(OPENROUTER_IMAGE_MODELS)
 
     def test_flexible_model_shape_is_rounded_up_to_16(self) -> None:
         req = build_ai_request(
             prompt="x",
-            trim_width_in=4.13,
-            trim_height_in=5.83,
-            bleed_in=0.125,
+            **_page_dims("moo-a6"),
             provider=AIProvider.OPENAI,
             model="gpt-image-2",
         )
         assert (req.provider, req.model) == (AIProvider.OPENAI, "gpt-image-2")
         # Rounded up to /16 so the request never under-resolves the target.
-        assert req.shape == PixelSize(1328, 1824)
+        assert req.shape == PixelSize(1296, 1808)
         assert size_is_allowed("gpt-image-2", req.shape.width_px, req.shape.height_px)
 
     def test_fixed_size_model_gets_its_closest_aspect(self) -> None:
         req = build_ai_request(
             prompt="x",
-            trim_width_in=4.13,
-            trim_height_in=5.83,
-            bleed_in=0.125,
+            **_page_dims("moo-a6"),
             provider=AIProvider.OPENAI,
             model="gpt-image-1",
         )
         assert req.shape == PixelSize(1024, 1536)
-        assert (req.width_px, req.height_px) == (1314, 1824)
+        assert (req.width_px, req.height_px) == (1288, 1796)
 
     def test_provider_and_model_are_required(self) -> None:
         with pytest.raises(TypeError):
-            build_ai_request(prompt="x", trim_width_in=4.13, trim_height_in=5.83)  # type: ignore[call-arg]
+            build_ai_request(prompt="x", **_page_dims("moo-a6"))  # type: ignore[call-arg]
 
     def test_is_deterministic(self) -> None:
         kwargs = {
             "prompt": "x",
-            "trim_width_in": 4.13,
-            "trim_height_in": 5.83,
-            "bleed_in": 0.125,
+            **_page_dims("moo-a6"),
             "provider": AIProvider.OPENAI,
             "model": "gpt-image-2",
         }
@@ -197,7 +277,7 @@ class TestBuildAIRequest:
 
 class TestChooseRequestShape:
     @pytest.mark.parametrize("model", sorted(MODEL_SIZE_POLICIES))
-    @pytest.mark.parametrize("target", [(1314, 1824), (2550, 3300)], ids=["moo-a6", "letter"])
+    @pytest.mark.parametrize("target", [(1288, 1796), (2550, 3300)], ids=["moo-a6", "letter"])
     def test_openai_shape_is_the_pixel_size(self, model: str, target: tuple[int, int]) -> None:
         shape = choose_request_shape(AIProvider.OPENAI, model, *target)
         assert shape == PixelSize(*choose_request_size(model, *target))
@@ -209,7 +289,7 @@ class TestChooseRequestShape:
     def test_openrouter_shape_is_the_aspect_and_tier(self) -> None:
         # moo-a6 trim+bleed: 3:4 at the 2K tier (the golden request, #149).
         assert choose_request_shape(
-            AIProvider.OPENROUTER, "google/gemini-3-pro-image", 1314, 1824
+            AIProvider.OPENROUTER, "google/gemini-3-pro-image", 1288, 1796
         ) == AspectSize("3:4", "2K")
 
     def test_openrouter_unknown_model_raises(self) -> None:
@@ -275,7 +355,7 @@ class TestChooseAspectShape:
 
     def test_target_sizes(self) -> None:
         assert _target_px("letter") == (2550, 3300)
-        assert _target_px("moo-a6") == (1314, 1824)
+        assert _target_px("moo-a6") == (1288, 1796)
 
     @pytest.mark.parametrize("target", _GEOMETRY_TARGETS)
     @pytest.mark.parametrize("model", sorted(OPENROUTER_IMAGE_MODELS))
@@ -299,7 +379,7 @@ class TestChooseAspectShape:
         assert shape.aspect_ratio == "3:4"
 
     def test_gemini_pro_moo_a6(self) -> None:
-        assert choose_aspect_shape(openrouter_model(_GEMINI_PRO), 1314, 1824) == AspectSize("3:4", "2K")
+        assert choose_aspect_shape(openrouter_model(_GEMINI_PRO), 1288, 1796) == AspectSize("3:4", "2K")
 
     def test_gemini_pro_letter(self) -> None:
         assert choose_aspect_shape(openrouter_model(_GEMINI_PRO), 2550, 3300) == AspectSize("3:4", "4K")
@@ -508,9 +588,7 @@ class TestResampleToTarget:
             out_path=out,
             request=build_ai_request(
                 prompt="watercolor pine bough border",
-                trim_width_in=4.13,
-                trim_height_in=5.83,
-                bleed_in=0.125,
+                **_page_dims("moo-a6"),
                 provider=client.provider,
                 model=client.model,
             ),
@@ -527,14 +605,14 @@ class TestResampleToTarget:
         assert client.calls is not None
         assert client.calls[0]["shape"] == PixelSize(1024, 1536)
         with Image.open(out) as img:
-            assert img.size == (1314, 1824)
+            assert img.size == (1288, 1796)
             assert img.info["dpi"] == pytest.approx((300, 300), abs=0.01)
             assert img.info.get("icc_profile")
 
         record = read_sidecar(out)
-        assert (record.width_px, record.height_px) == (1314, 1824)
+        assert (record.width_px, record.height_px) == (1288, 1796)
         assert (record.generated_width_px, record.generated_height_px) == (1024, 1536)
-        assert record.native_ppi == pytest.approx(233.8, abs=0.05)
+        assert record.native_ppi == pytest.approx(238.5, abs=0.05)
         assert record.model == "gpt-image-1"
 
     def test_flexible_output_is_cropped_not_scaled(self, tmp_path: Path) -> None:
@@ -542,11 +620,11 @@ class TestResampleToTarget:
         out = self._moo_a6_run(tmp_path, client)
 
         assert client.calls is not None
-        assert client.calls[0]["shape"] == PixelSize(1328, 1824)
+        assert client.calls[0]["shape"] == PixelSize(1296, 1808)
         with Image.open(out) as img:
-            assert img.size == (1314, 1824)
+            assert img.size == (1288, 1796)
         record = read_sidecar(out)
-        assert record.native_ppi == pytest.approx(300.0)
+        assert record.native_ppi == pytest.approx(301.9, abs=0.05)
         assert record.model == "gpt-image-2"
 
     def test_cover_crop_keeps_the_centre(self, tmp_path: Path) -> None:
@@ -560,7 +638,7 @@ class TestResampleToTarget:
         with Image.open(out) as img:
             rgb = img.convert("RGB")
             assert rgb.getpixel((2, 900)) == (0, 200, 0)
-            assert rgb.getpixel((1311, 900)) == (0, 200, 0)
+            assert rgb.getpixel((1285, 900)) == (0, 200, 0)
 
 
 class TestConsentEnforced:
@@ -632,7 +710,7 @@ class TestProviderNeutralSidecar:
         record = read_sidecar(out)
         assert record.provider is AIProvider.OPENAI
         assert record.requested_model == record.model == "gpt-image-2"
-        assert record.request_shape == {"size": "1328x1824"}
+        assert record.request_shape == {"size": "1296x1808"}
         assert record.media_type == "image/png"
         assert record.generation_id is None
         assert record.provider_route is None
@@ -1074,8 +1152,6 @@ class TestMaxCost:
 
 
 def _panel_background_request(target: str, **kwargs: Any) -> AIRequest:
-    from holiday_card.core.ai_assets import build_panel_background_request
-
     return build_panel_background_request(
         prompt="x", target=REGISTRY[target], panel_width_in=4.25, panel_height_in=5.5,
         provider=AIProvider.OPENAI, model="gpt-image-2", **kwargs,
@@ -1084,11 +1160,11 @@ def _panel_background_request(target: str, **kwargs: Any) -> AIRequest:
 
 class TestPanelBackgroundRequest:
     def test_moo_a6_fill_covers_the_fitted_bleed_rect_at_300_ppi(self) -> None:
-        # 4.25 × 5.83/5.5 + 0.25 = 4.755 in → 1426.5 px, rounded up: 1427 is
-        # the compiler's own "need ≥" count; round() would give 1426.
+        # 4.25 × (148 mm / 5.5 in) + 4 mm = 4.660 in → 1397.99 px and 152 mm →
+        # 1795.3 px, rounded up: the compiler's own "need ≥" counts.
         req = _panel_background_request("moo-a6")
-        assert (req.width_px, req.height_px) == (1427, 1824)
-        assert req.shape == choose_request_shape(AIProvider.OPENAI, "gpt-image-2", 1427, 1824)
+        assert (req.width_px, req.height_px) == (1398, 1796)
+        assert req.shape == choose_request_shape(AIProvider.OPENAI, "gpt-image-2", 1398, 1796)
 
     def test_letter_is_the_panel_with_no_bleed(self) -> None:
         req = _panel_background_request("letter")
@@ -1104,10 +1180,10 @@ class TestPanelBackgroundRequest:
 
     def test_page_request_is_unchanged_and_says_so(self) -> None:
         req = build_ai_request(
-            prompt="x", trim_width_in=4.13, trim_height_in=5.83, bleed_in=0.125,
+            prompt="x", **_page_dims("moo-a6"),
             provider=AIProvider.OPENAI, model="gpt-image-2", export_target="moo-a6",
         )
-        assert (req.width_px, req.height_px) == (1314, 1824)
+        assert (req.width_px, req.height_px) == (1288, 1796)
         assert (req.purpose, req.export_target) == ("page", "moo-a6")
 
     def test_sidecar_records_purpose_and_target(self, tmp_path: Path) -> None:
@@ -1120,7 +1196,7 @@ class TestPanelBackgroundRequest:
         )
         record = read_sidecar(out)
         assert (record.purpose, record.export_target) == ("panel_background", "moo-a6")
-        assert (record.width_px, record.height_px) == (1427, 1824)
+        assert (record.width_px, record.height_px) == (1398, 1796)
 
     def test_sidecar_without_purpose_still_reads(self, tmp_path: Path) -> None:
         out = tmp_path / "old.png"

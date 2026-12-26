@@ -107,8 +107,9 @@ don't render yet.
   text and images to `100`, and higher draws on top. Ties keep file order,
   with shapes first, then images, then text.
 - **Bleed.** On the POD targets a background that touches the trim
-  extends 0.125 in past it. Keep text 0.25 in inside the trim (the safe
-  zone); `create --export-for moo-a6` warns when it isn't.
+  extends past it: 0.125 in on `per-panel-pdf`, 2 mm on `moo-a6`. Keep
+  text 0.25 in inside the trim (the safe zone);
+  `create --export-for moo-a6` warns when it isn't.
 
 ## Text
 
@@ -119,6 +120,8 @@ text_elements:
     x: 2.125                         # anchor; see alignment
     y: 2.75                          # baseline of the first line; later lines go down
     width: 3.75                      # wrap / shrink width (optional)
+    box_top: 4.5                     # highest and lowest edge the text may use,
+    box_bottom: 1.0                  # inches from the panel bottom (optional)
     font_family: PlayfairDisplay     # a font ID, see below
     font_size: 36                    # 6–144 pt
     font_style: normal               # normal, bold, italic, bold_italic
@@ -126,14 +129,49 @@ text_elements:
     alignment: center                # left (x is the left edge), center (x is the middle), right
     rotation: 0                      # degrees about the anchor
     overflow_strategy: shrink        # auto, shrink, wrap, truncate
-    min_font_size: 12
-    max_lines: 3                     # optional
+    min_font_size: 12                # smallest size before the text is refused
+    max_lines: 3                     # optional; a first try, never drops words
     z_index: 100
 ```
 
 `--message` fills the front element with id `greeting` (or the first front
 text), and `--inside-message`, `--voice`, `--inside-message-md` and the
 letter flags fill the inside element with id `message`.
+
+**Text that has to fit.** All text is fitted to a box or refused, except
+plain text with `overflow_strategy: truncate`. The box is `width` wide and
+runs from `box_bottom` to `box_top`. An edge you leave out is 0.5 in
+inside the panel, or as far out as a line at your `y` needs. In this order:
+
+1. Text that fits where the template puts it stays there.
+2. Otherwise it wraps to `width` and starts higher, just far enough for
+   its last line to fit.
+3. Otherwise it shrinks, one point at a time, to 9 pt or to your
+   `min_font_size` if that is larger.
+4. Otherwise it is refused: `create`, `preview` and `validate` exit 2,
+   name the element and the space, and write no file.
+
+Cover text is plain text on the front or back, subtitles included. It
+follows the same order, with these differences:
+
+- It stays where the template puts it only if it is also inside the
+  panel's left and right edges.
+- When it wraps, it also stops 0.25 in short of the panel edge, whatever
+  its `width`, and its lines are balanced to similar lengths.
+- It shrinks to your `min_font_size`, even below 9 pt.
+
+No text is limited by `max_lines`: when that would lose words, the text is
+laid out again without it. Only `overflow_strategy: truncate` prints an
+ellipsis ("..."). Rotated text is never moved, and has to stay on the
+panel instead of in the box.
+
+Keep the `width` of inside text on the panel: a long message wraps to the
+full `width`, even past the edge. `create` does not check this, but
+`validate` reports inside text whose `width` crosses the panel edge.
+
+Set `box_top` and `box_bottom` when a greeting or message sits near art, a
+photo or a subtitle. The compiler does not look for them, so long text
+prints over anything inside the box.
 
 ## Fonts
 
@@ -157,6 +195,12 @@ fonts: `Helvetica`, `Helvetica-Bold`, `Helvetica-Oblique`,
 Prefer `font_style` to a variant ID: `font_family: Cormorant` with
 `font_style: italic` renders `Cormorant-Italic`. Inter, Caveat and
 Comfortaa have no bold or italic, so those styles render regular.
+
+A character the font lacks is refused: `create`, `preview` and `validate`
+exit 2 and name the character and the font, and no file is written. Emoji
+are not supported in any font. Decomposed accents (`e` followed by a
+combining U+0301) are composed automatically; an accent with no
+precomposed letter is refused.
 
 ## Shapes
 
@@ -324,8 +368,8 @@ vector. The rules:
 - **Cover, always.** The image fills the panel's background rect and the
   overflow is cropped, centred. There is no `fit` option.
 - **Bleed.** It covers exactly the rect `background_color` covers, so it
-  extends into the bleed wherever the background does (0.125 in on the POD
-  targets, nothing on `letter`).
+  extends into the bleed wherever the background does (0.125 in on
+  `per-panel-pdf`, 2 mm on `moo-a6`, nothing on `letter`).
 - **Under everything.** It is drawn over `background_color` and under the
   border and every element, whatever their `z_index`; nothing can go under
   it. It rotates with its panel, so on the letter sheet the inside panels'
@@ -334,10 +378,10 @@ vector. The rules:
   paths, no `..`, no symlinks out of the template directory, and the file
   must really be a PNG or JPEG.
 - **Resolution.** PPI is measured at the covering size. An asset baked by
-  `ai-asset generate --export-for moo-a6` (1314 × 1824 px) prints at
-  309 PPI on `letter`, but at 276 PPI on `moo-a6`, which scales the panel
+  `ai-asset generate --export-for moo-a6` (1288 × 1796 px) prints at
+  303 PPI on `letter`, but at 276 PPI on `moo-a6`, which scales the panel
   by 1.06 to fill the A6 trim; that warns. For 300 PPI on `moo-a6` give
-  at least 1427 × 1824 px: `ai-asset generate --export-for moo-a6
+  at least 1398 × 1796 px: `ai-asset generate --export-for moo-a6
   --for-panel-background` bakes exactly that (the panel as the target
   places it, fit scale and bleed included; `--panel-size WxH` for a panel
   other than 4.25 × 5.5 in), and it prints at 300 PPI or more on `letter`

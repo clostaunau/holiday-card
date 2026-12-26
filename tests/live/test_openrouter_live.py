@@ -52,7 +52,7 @@ def test_openrouter_default_model_bakes_a_moo_a6_asset(
     )  # fmt: skip
     assert result.exit_code == 0, result.output
     with Image.open(out) as img:
-        assert img.size == (1314, 1824)
+        assert img.size == (1288, 1796)
     sidecar_text = out.with_suffix(".license.yaml").read_text()
     sidecar = yaml.safe_load(sidecar_text)
     assert sidecar["provider"] == "openrouter"

@@ -54,7 +54,11 @@ from holiday_card.core.export_targets import (
     get_target,
 )
 from holiday_card.core.generators import CardGenerator, PhotoSlotError
-from holiday_card.core.images import ImageSourceError, LowResolutionWarning
+from holiday_card.core.images import (
+    ImageSourceError,
+    LowResolutionWarning,
+    PlaceholderPhotoWarning,
+)
 from holiday_card.core.models import Card, OccasionType
 from holiday_card.core.template_checks import check_template
 from holiday_card.core.template_schema import render_template_schema
@@ -578,12 +582,16 @@ def create(
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", SafeZoneWarning)
             warnings.simplefilter("always", LowResolutionWarning)
+            warnings.simplefilter("always", PlaceholderPhotoWarning)
             written = generator.generate(
                 card, plan.path, target, emit_fold_lines=request.fold_marks,
                 allow_low_res=request.allow_low_res,
             )
         for warning in caught:
-            if issubclass(warning.category, SafeZoneWarning | LowResolutionWarning):
+            if issubclass(
+                warning.category,
+                SafeZoneWarning | LowResolutionWarning | PlaceholderPhotoWarning,
+            ):
                 typer.secho(f"Warning: {warning.message}", fg=typer.colors.YELLOW, err=True)
             else:
                 warnings.showwarning(
@@ -926,7 +934,7 @@ ai_asset_app = typer.Typer(
         "Authoring-time AI imagery (personal use only). Bakes one image "
         "to disk with a provenance sidecar; never runs at render time. "
         "Choose the provider with --provider or HOLIDAY_CARD_AI_PROVIDER: "
-        "openai (the default) needs `pip install holiday-card\\[ai]` and "
+        "openai (the default) needs the `ai` extra (see the README) and "
         "OPENAI_API_KEY; openrouter needs only OPENROUTER_API_KEY."
     ),
     pretty_exceptions_show_locals=False,  # never print api keys / headers from frames

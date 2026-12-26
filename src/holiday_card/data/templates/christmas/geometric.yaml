@@ -155,6 +155,8 @@ panels:
         x: 2.125
         y: 0.6
         width: 3.75
+        box_top: 0.95
+        box_bottom: 0.45
         font_family: "Inter"  # modern variable sans, fits geometric aesthetic
         font_size: 24
         font_style: bold
@@ -214,6 +216,8 @@ panels:
         x: 0.5
         y: 4.0
         width: 3.25
+        box_top: 4.6
+        box_bottom: 0.65
         font_family: "Inter"  # consistent with cover greeting
         font_size: 12
         alignment: left

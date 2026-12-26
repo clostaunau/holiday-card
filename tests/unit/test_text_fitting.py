@@ -148,6 +148,9 @@ class HalfEmMeasurer:
     def known_font_ids(self) -> frozenset[str]:
         return frozenset({"Helvetica"})
 
+    def missing_glyphs(self, text: str, font_id: str) -> tuple[str, ...]:  # noqa: ARG002
+        return ()
+
 
 def _fits_wrapped(m: TextMeasurer, text: TextElement, panel: Panel, size: int) -> bool:
     """Re-measure ``text`` wrapped at ``size`` against its width and the panel height."""

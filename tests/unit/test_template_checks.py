@@ -38,6 +38,11 @@ def _paths(problems: list[TemplateProblem]) -> list[str]:
     return [p.path for p in problems]
 
 
+def _message(data: dict[str, Any]) -> dict[str, Any]:
+    panel = next(p for p in data["panels"] if p["position"] == "inside_right")
+    return next(t for t in panel["text_elements"] if t["id"] == "message")
+
+
 class TestFonts:
     def test_unknown_font_family_is_a_problem(self) -> None:
         data = _classic_data()
@@ -72,6 +77,62 @@ class TestBounds:
         assert _paths(problems) == ["panels[front].text_elements[greeting]"]
         assert "outside" in problems[0].message
         assert "4.25" in problems[0].message
+
+    @pytest.mark.parametrize("edge", ["box_top", "box_bottom"])
+    def test_box_outside_the_panel_is_reported(self, edge: str) -> None:
+        data = _classic_data()
+        _message(data)[edge] = 5.75
+
+        problem = _check(data)[0]
+
+        assert problem.path == f"panels[inside_right].text_elements[message].{edge}"
+        assert problem.message == f"{edge} 5.75 in is above the 4.25×5.5 in panel"
+
+    def test_box_edge_on_the_panel_edge_is_fine(self) -> None:
+        data = _classic_data()
+        _message(data).update(box_top=5.5, box_bottom=0)
+        assert _check(data) == []
+
+    @pytest.mark.parametrize(
+        ("alignment", "x", "span"),
+        [("left", 2.5, "2.5 to 5.75"), ("center", 1.5, "-0.125 to 3.125"),
+         ("right", 3.0, "-0.25 to 3")],
+    )
+    def test_inside_text_width_past_the_panel_edge_is_a_problem(
+        self, alignment: str, x: float, span: str
+    ) -> None:
+        data = _classic_data()
+        _message(data).update(x=x, width=3.25, alignment=alignment)
+
+        [problem] = _check(data)
+
+        assert problem.path == "panels[inside_right].text_elements[message].width"
+        assert problem.message == (
+            f"text runs from {span} in across, outside the 4.25×5.5 in panel"
+        )
+
+    @pytest.mark.parametrize(
+        ("alignment", "x", "width"),
+        [("left", 1.0, 3.25), ("center", 2.125, 4.25), ("right", 3.25, 3.25)],
+    )
+    def test_inside_text_width_up_to_the_panel_edge_is_fine(
+        self, alignment: str, x: float, width: float
+    ) -> None:
+        data = _classic_data()
+        _message(data).update(x=x, width=width, alignment=alignment)
+        assert _check(data) == []
+
+    def test_width_of_front_text_is_left_to_the_compiler(self) -> None:
+        # Cover text is kept inside the panel edges when it is laid out (#200).
+        data = _classic_data()
+        _greeting(data).update(x=2.5, width=3.25, alignment="left")
+        assert _check(data) == []
+
+    def test_width_of_rotated_inside_text_is_not_judged_unrotated(self) -> None:
+        # Turned 90 degrees, 3.25 in runs up the panel; the compiler checks its ink.
+        data = _classic_data()
+        _message(data).update(x=2.5, y=1.0, width=3.25, alignment="left", rotation=90)
+        assert _check(data) == []
 
     def test_circle_outside_panel_is_a_problem(self) -> None:
         data = _classic_data()
@@ -144,6 +205,39 @@ class TestCompileSmoke:
 
         assert _paths(problems) == ["<compile>"]
         assert "background_image" in problems[0].message
+
+    def test_missing_glyph_is_a_compile_problem(self) -> None:
+        data = _classic_data()
+        greeting = _greeting(data)
+        greeting["content"] = "Merry 🎄"
+
+        problems = _check(data)
+
+        assert _paths(problems) == ["<compile>"]
+        assert "cannot draw '🎄' (U+1F384 CHRISTMAS TREE)" in problems[0].message
+        assert "/front/greeting" in problems[0].message
+
+    def test_default_text_that_does_not_fit_is_a_compile_problem(self) -> None:
+        data = _classic_data()
+        _message(data).update(content="Merry Christmas to you all. " * 35, width=1.0)
+
+        problems = _check(data)
+
+        assert _paths(problems) == ["<compile>"]
+        assert problems[0].message.startswith(
+            "text does not fit in christmas-classic/inside_right/message: at 9 pt it is "
+        )
+
+    def test_cover_that_cannot_fit_is_a_compile_problem(self) -> None:
+        data = _classic_data()
+        _greeting(data).update(content="Merry Christmas to you all. " * 35, width=1.5)
+
+        problems = _check(data)
+
+        assert _paths(problems) == ["<compile>"]
+        assert problems[0].message.startswith(
+            "text does not fit in christmas-classic/front/greeting: at 12 pt it is "
+        )
 
     def test_unknown_font_is_not_reported_twice(self) -> None:
         # compile_card would also refuse the font; one problem is enough.
