@@ -5,6 +5,7 @@ No API key is set and the suite's socket guard is on, so a network call fails.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -115,6 +116,21 @@ def test_usage_errors_exit_2_and_never_record_consent(
     assert needle in _plain(result)
     assert not ART.parent.exists()
     assert not default_consent_path().exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root can write")
+@pytest.mark.parametrize("locked", ["art", "config"])
+def test_a_directory_that_cannot_be_written_exits_4(locked: str) -> None:
+    directory = Path(locked)
+    directory.mkdir()
+    directory.chmod(0o500)
+    try:
+        result = _import()
+    finally:
+        directory.chmod(0o700)
+    assert result.exit_code == 4, _plain(result)
+    assert "cannot write" in _plain(result)
+    assert not ART.exists()
 
 
 def test_unreadable_source_exits_2_without_a_traceback() -> None:

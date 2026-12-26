@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
+import struct
+import zlib
 from pathlib import Path
 from typing import Any
 
 import pytest
-from PIL import Image, PngImagePlugin
+from PIL import Image, ImageCms, PngImagePlugin
 
 from ai_fixtures import bake_fake_ai_asset
 from holiday_card.core import ai_assets, ai_import
@@ -146,6 +149,18 @@ def test_icc_profile_is_converted_to_srgb(alpha: bool, tmp_path: Path, out: Path
     assert pixel[3:] == ((128,) if alpha else ())
 
 
+@pytest.mark.parametrize("mode", ["L", "LA", "1"])
+def test_grey_picture_with_an_rgb_profile_is_converted(
+    mode: str, tmp_path: Path, out: Path
+) -> None:
+    # Pillow writes these: .convert("L") on an sRGB-tagged picture keeps the profile.
+    srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    img = _picture().convert("L").convert(mode)
+    _import(_saved(tmp_path / "v.png", img, icc_profile=srgb), out)
+    with Image.open(out) as baked:
+        assert baked.tobytes() == img.convert("RGB").tobytes()
+
+
 def test_other_metadata_is_dropped(tmp_path: Path, out: Path) -> None:
     info = PngImagePlugin.PngInfo()
     info.add_text("parameters", "secret workflow")
@@ -238,6 +253,26 @@ def _bad_icc(path: Path) -> None:
     _picture().save(path, icc_profile=b"not a profile" * 20)
 
 
+def _damaged_icc_png(path: Path) -> None:
+    # Pillow reports a profile that does not decompress as None, without an error.
+    _picture().save(path, icc_profile=display_p3_profile())
+    data = bytearray(path.read_bytes())
+    start = data.index(b"iCCP")
+    length = struct.unpack(">I", data[start - 4:start])[0]
+    data[start + 4 + length // 2] ^= 0xFF
+    data[start + 4 + length:start + 8 + length] = struct.pack(
+        ">I", zlib.crc32(bytes(data[start:start + 4 + length]))
+    )
+    path.write_bytes(data)
+
+
+def _incomplete_icc_jpeg(path: Path) -> None:
+    _picture().save(path, format="JPEG", icc_profile=display_p3_profile())
+    data = path.read_bytes()
+    tag = data.index(b"ICC_PROFILE\0") + 12
+    path.write_bytes(data[:tag] + b"\x01\x02" + data[tag + 2:])  # "segment 1 of 2"
+
+
 def _cmyk(path: Path) -> None:
     _picture().convert("CMYK").save(path, format="JPEG")
 
@@ -252,9 +287,11 @@ def _sixteen_bit_grey(path: Path) -> None:
     (lambda p: p.write_text("OPENAI_API_KEY=sk-x"), "not a PNG, JPEG or WebP"),
     (lambda p: _picture().save(p, format="GIF"), "not a PNG, JPEG or WebP"),
     (_bad_icc, "colour profile"),
+    (_damaged_icc_png, "colour profile"),
+    (_incomplete_icc_jpeg, "colour profile"),
     (_cmyk, "CMYK"),
     (_sixteen_bit_grey, "I;16"),
-], ids=["animated", "truncated", "text", "gif", "bad-icc", "cmyk", "16-bit-grey"])
+], ids=["animated", "truncated", "text", "gif", "bad-icc", "damaged-icc", "incomplete-icc", "cmyk", "16-bit-grey"])
 def test_unusable_source_is_refused(
     make: Any, reason: str, tmp_path: Path, out: Path
 ) -> None:
@@ -302,6 +339,30 @@ def test_a_source_with_only_a_sidecar_is_refused(tmp_path: Path, out: Path) -> N
     with pytest.raises(ImportArgumentError, match="already"):
         _import(source, out)
     _assert_nothing_written(out)
+
+
+def test_a_link_to_an_asset_is_refused(tmp_path: Path, out: Path) -> None:
+    source = _saved(tmp_path / "old.png", _picture())
+    sidecar_path_for(source).write_text("{}")
+    link = tmp_path / "links" / "old.png"
+    link.parent.mkdir()
+    link.symlink_to(source)
+    with pytest.raises(ImportArgumentError, match="already"):
+        _import(link, out)
+
+
+def test_paths_the_system_refuses_are_argument_errors(tmp_path: Path) -> None:
+    source = _saved(tmp_path / "v.png", _picture())
+    with pytest.raises(ImportArgumentError, match="too long"):
+        _import(source, tmp_path / f"{'x' * 300}.png")
+    with pytest.raises(ImportArgumentError, match="too long|not a file"):
+        _import(tmp_path / f"{'x' * 300}.png", tmp_path / "new.png")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a backslash is a separator on Windows")
+def test_source_name_with_a_backslash_is_refused(tmp_path: Path, out: Path) -> None:
+    with pytest.raises(ImportArgumentError, match="backslash"):
+        _import(_saved(tmp_path / "a\\b.png", _picture()), out)
 
 
 @pytest.mark.parametrize("source", ["missing.png", "."])
