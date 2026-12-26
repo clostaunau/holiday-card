@@ -407,7 +407,8 @@ template editing; a JSON "render plan" backend for downstream tooling.
 - Exception chaining: `raise X from e` everywhere (`B904` is enforced)
 - Tests never see `OPENAI_API_KEY` / `OPENROUTER_API_KEY` and cannot open
   non-loopback sockets unless marked `live_ai` (autouse guard in
-  `tests/conftest.py`, #143)
+  `tests/conftest.py`, #143), and never write to the user's config: that file
+  points `XDG_CONFIG_HOME` at a temporary directory (#203)
 
 ## Known issues
 

@@ -12,6 +12,7 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from holiday_card.cli import app
+from holiday_card.core.data_paths import data_path
 from letter_fixture import SURFACES, cli_args
 
 runner = CliRunner()
@@ -109,3 +110,24 @@ def test_an_existing_output_file_is_left_untouched(long_letter: Path, tmp_path: 
 
     assert result.exit_code == 2, _plain(result)
     assert out.read_bytes() == b"last year's card"
+
+
+@pytest.mark.parametrize("command", ["create", "preview"])
+def test_inside_text_past_the_panel_edge_writes_nothing(command: str, tmp_path: Path) -> None:
+    classic = data_path("templates") / "christmas" / "classic.yaml"
+    source = classic.read_text(encoding="utf-8")
+    message = 'x: 0.5\n        y: 3.0\n        width: 3.25'
+    assert source.count(message) == 1
+    wide = tmp_path / "wide.yaml"
+    wide.write_text(source.replace(message, message.replace("3.25", "6.0")), encoding="utf-8")
+    out = tmp_path / "out" / ("card.png" if command == "preview" else "card.pdf")
+    options = ["--no-open"] if command == "preview" else []
+
+    result = _run(
+        command, str(wide), "--inside-message", "Wishing you joy this season. " * 4,
+        "-o", str(out), *options,
+    )
+
+    assert result.exit_code == 2, _plain(result)
+    assert "in past the panel's right edge" in _plain(result)
+    assert not out.exists()

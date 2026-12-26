@@ -24,7 +24,7 @@ from holiday_card.core.markdown import parse_markdown
 from holiday_card.core.models import Card, FoldType, Panel, PanelPosition, TextElement
 from holiday_card.core.per_panel import build_per_panel_card, build_per_panel_context
 from holiday_card.core.render_ir import BeginGroup, DrawText, RenderCommand, TextRun
-from holiday_card.core.templates import load_template
+from holiday_card.core.templates import discover_templates, load_template
 from holiday_card.core.text_measure import default_text_measurer
 from holiday_card.core.text_utils import wrap_text
 from letter_fixture import LETTER_143_MARKDOWN
@@ -577,3 +577,75 @@ def test_every_target_gets_the_same_lines_and_size() -> None:
     for name in targets:
         assert lines[name] == lines["letter"], name
     assert max(_sizes(drawn["letter"])) < 14
+
+
+# --- lines of only spaces (#213) ------------------------------------------------
+
+
+@pytest.mark.parametrize("template", [t["id"] for t in discover_templates()])
+def test_line_of_only_spaces_prints_like_an_empty_line(template: str) -> None:
+    # Every panel: the message goes on whichever inside panel the template uses.
+    def commands(message: str) -> list[RenderCommand]:
+        return compile_card(build_card(CardRequest(template=template, inside_message=message)))
+
+    spaces = commands("Hello\n   \nWorld")
+    drawn = [c.run.text for c in spaces if isinstance(c, DrawText)]
+    assert {"Hello", "World"} <= set(drawn)
+    assert spaces == commands("Hello\n\nWorld")
+
+
+@pytest.mark.parametrize("width", [3.25, None], ids=["width", "no-width"])
+@pytest.mark.parametrize("strategy", ["wrap", "shrink", "truncate", "auto"])
+@pytest.mark.parametrize("position", ["front", "inside_right"])
+def test_text_of_only_spaces_prints_nothing(
+    position: str, strategy: str, width: float | None
+) -> None:
+    text = _text("  \n ", overflow_strategy=strategy, width=width)
+    assert _runs(text, position) == []
+
+
+# --- text past the panel's sides (#214) -----------------------------------------
+
+_LONG_LINE = "A line of words that is long enough to run past the edge of the panel"
+
+
+@pytest.mark.parametrize(
+    "surface",
+    [
+        {"content": _LONG_LINE},
+        {"rich_content": parse_markdown(f"{_LONG_LINE} in **bold**")},
+        {"letter_content": LetterContent(salutation="Dear M,", body=_LONG_LINE)},
+        {"content": _LONG_LINE, "overflow_strategy": "truncate"},
+    ],
+    ids=["plain", "markdown", "letter", "truncate"],
+)
+@pytest.mark.parametrize(
+    ("alignment", "x", "side"),
+    [("left", 0.6, "right"), ("right", 3.65, "left"), ("center", 2.125, "left")],
+)
+def test_text_past_the_panel_side_is_refused(
+    surface: dict[str, Any], alignment: str, x: float, side: str
+) -> None:
+    text = _text(**surface, x=x, width=6.0, font_size=16, alignment=alignment)
+    with pytest.raises(
+        TextOverflowError,
+        match=rf"^text does not fit in t/inside_right/note: it runs \d+\.\d in past the "
+        rf"panel's {side} edge\. Reduce the element's width \(6 in\) or move its x\.$",
+    ):
+        _commands(text)
+
+
+def test_text_shrunk_to_its_height_is_still_checked_against_the_sides() -> None:
+    with pytest.raises(TextOverflowError, match="past the panel's right edge"):
+        _commands(_text(_paragraph(40), x=0.6, y=1.0, width=6.0))
+
+
+def test_width_past_the_panel_is_fine_when_the_lines_fit() -> None:
+    wide = _runs(_text("Two short lines\nfor you", x=0.6, width=6.0))
+    assert wide == _runs(_text("Two short lines\nfor you", x=0.6, width=3.25))
+
+
+def test_cover_that_truncates_past_the_panel_side_is_refused() -> None:
+    text = _text(_LONG_LINE, x=0.6, width=6.0, overflow_strategy="truncate")
+    with pytest.raises(TextOverflowError, match="past the panel's right edge"):
+        _commands(text, "front")

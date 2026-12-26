@@ -166,8 +166,10 @@ ellipsis ("..."). Rotated text is never moved, and has to stay on the
 panel instead of in the box.
 
 Keep the `width` of inside text on the panel: a long message wraps to the
-full `width`, even past the edge. `create` does not check this, but
-`validate` reports inside text whose `width` crosses the panel edge.
+full `width`, even past the edge. `create` and `preview` refuse text that is
+drawn past the panel's left or right edge, `overflow_strategy: truncate`
+included. `validate` reports inside text whose `width` crosses the panel edge
+even when the default message is short enough to fit.
 
 Set `box_top` and `box_bottom` when a greeting or message sits near art, a
 photo or a subtitle. The compiler does not look for them, so long text

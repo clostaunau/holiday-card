@@ -13,11 +13,12 @@ from holiday_card.core.data_paths import data_path
 
 
 def pytest_configure(config: pytest.Config) -> None:  # noqa: ARG001 (hook signature)
-    """Keep the suite off the real user template layer (#79).
+    """Keep the suite off the user's own templates (#79) and AI consent file (#203).
 
     Set before collection, since some modules discover templates at import.
     """
-    os.environ["XDG_DATA_HOME"] = tempfile.mkdtemp(prefix="holiday-card-xdg-")
+    for variable in ("XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+        os.environ[variable] = tempfile.mkdtemp(prefix="holiday-card-xdg-")
 
 
 _AI_KEYS = ("OPENAI_API_KEY", "OPENROUTER_API_KEY")

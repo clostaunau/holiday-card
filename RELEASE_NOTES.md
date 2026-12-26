@@ -16,8 +16,12 @@ already printed correctly do not move. (#199)
 - Template authors: new optional `box_top` and `box_bottom` on text elements
   keep a message clear of art and photos. `validate` reports default text that
   does not fit, box edges above the panel, and inside text whose `width`
-  crosses the panel edge. Keep `width` on the panel: `create` does not check
-  it.
+  crosses the panel edge.
+- In a custom template, text drawn past the panel's left or right edge is now
+  refused too: `create` and `preview` exit 2 and say how far past it runs.
+  Before, a `width` that was too large printed text off the page. (#214)
+- A message line that holds only spaces prints like an empty line. Before, 14
+  of the 21 templates refused it with an internal error. (#213)
 - `christmas-photo-ornament` has room for only a few inside lines and now
   refuses longer letters instead of printing them over the photo.
 

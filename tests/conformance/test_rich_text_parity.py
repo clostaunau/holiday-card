@@ -27,20 +27,20 @@ from holiday_card.renderers.reportlab_backend import IRReportLabRenderer
 from holiday_card.renderers.svg_backend import SVGRenderer
 
 DPI = 144
-_ANCHOR_PX = 594  # (panel x 2.0 in + element x 2.125 in) at 144 DPI
+_ANCHOR_PX = 594  # (panel x 1.5 in + element x 2.625 in) at 144 DPI
 _ANCHOR_TOLERANCE_PX = 4
 
 
 def _commands(alignment: str) -> list[RenderCommand]:
     text = TextElement(
         id="letter", content="", rich_content=parse_markdown("We met in *March*. See **you**"),
-        x=2.125, y=2.0, width=3.25, font_family="Helvetica", font_size=14,
+        x=2.625, y=2.0, width=3.25, font_family="Helvetica", font_size=14,
         alignment=TextAlignment(alignment),
     )
     # Offset from the page edge so the right-aligned line is not clipped.
     panel = Panel(
         id="front-panel", position=PanelPosition.FRONT,
-        x=2.0, y=0.0, width=4.25, height=5.5, text_elements=[text],
+        x=1.5, y=0.0, width=5.25, height=5.5, text_elements=[text],
     )
     card = Card(
         name="rich-parity", template_id="rich-parity",
