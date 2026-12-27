@@ -81,6 +81,8 @@ __all__ = [
     "ImageMediaType",
     "CostSource",
     "MAX_IMAGE_BYTES",
+    "checked_image",
+    "save_marked_png",
     "ImagePayloadError",
     "ConsentRequiredError",
     "RailRefusedError",
@@ -444,10 +446,14 @@ def decode_b64_image(b64: str, *, max_bytes: int = MAX_IMAGE_BYTES) -> bytes:
 
 
 @contextmanager
-def _checked_image(image_bytes: bytes, media_type: ImageMediaType) -> Iterator[Image.Image]:
+def checked_image(
+    image_bytes: bytes, declared: ImageMediaType | None = None
+) -> Iterator[tuple[Image.Image, ImageMediaType]]:
     """Open ``image_bytes`` header-only and apply every refusal; no pixel is decoded.
 
-    Exceptions raised inside the ``with`` body are mapped the same way.
+    Yields the image and the media type its bytes show, which must be
+    ``declared`` when one was. Decoding errors raised inside the ``with``
+    body are mapped the same way.
     """
     try:
         with warnings.catch_warnings():
@@ -455,10 +461,10 @@ def _checked_image(image_bytes: bytes, media_type: ImageMediaType) -> Iterator[I
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(image_bytes), formats=["PNG", "JPEG", "WEBP"]) as img:
                 found = _PILLOW_MEDIA_TYPES.get(img.format or "")
-                if found != media_type:
+                if found is None or (declared is not None and found != declared):
                     raise ImagePayloadError(
                         f"the image is {img.format or 'an unknown format'}, "
-                        f"not the declared {media_type}"
+                        f"not the declared {declared}"
                     )
                 width, height = img.size
                 if width * height > MAX_IMAGE_PIXELS:
@@ -469,7 +475,7 @@ def _checked_image(image_bytes: bytes, media_type: ImageMediaType) -> Iterator[I
                 frames = getattr(img, "n_frames", 1)
                 if frames > 1:
                     raise ImagePayloadError(f"the image has {frames} frames; only one is accepted")
-                yield img
+                yield img, found
     except ImagePayloadError:
         raise
     except Image.UnidentifiedImageError as e:
@@ -492,7 +498,7 @@ def probe_generated_image(image_bytes: bytes, media_type: ImageMediaType) -> tup
     Raises:
         ImagePayloadError: For every refusal.
     """
-    with _checked_image(image_bytes, media_type) as img:
+    with checked_image(image_bytes, media_type) as (img, _):
         return img.size
 
 
@@ -510,7 +516,7 @@ def open_generated_image(
         ImagePayloadError: For every refusal; the message names the reason,
             never the bytes.
     """
-    with _checked_image(image_bytes, media_type) as img:
+    with checked_image(image_bytes, media_type) as (img, _):
         img.load()
         if keep_alpha:
             return img.convert("RGBA") if _has_alpha(img) else img.convert("RGB")
@@ -653,6 +659,31 @@ def _srgb_profile_bytes() -> bytes:
     return ImageCms.ImageCmsProfile(profile).tobytes()
 
 
+def save_marked_png(
+    img: Image.Image,
+    out_path: Path,
+    *,
+    model: str,
+    timestamp: str,
+    dpi: tuple[int, int] | None = None,
+) -> None:
+    """Write ``img`` (already sRGB) as an sRGB-tagged PNG with the AI marker."""
+    # The marker names the sidecar by basename only: it travels with the
+    # file, so it must not leak the author's directories.
+    marker = PngImagePlugin.PngInfo()
+    marker.add_itxt(AI_MARKER_KEY, marker_text(AIMarker(
+        sidecar=sidecar_path_for(out_path).name, model=model, timestamp=timestamp,
+    )))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(
+        out_path,
+        format="PNG",
+        icc_profile=_srgb_profile_bytes(),
+        pnginfo=marker,
+        **({} if dpi is None else {"dpi": dpi}),
+    )
+
+
 def _cover_resample(img: Image.Image, size: tuple[int, int]) -> Image.Image:
     """Centre-crop ``img`` to ``size``'s aspect, then LANCZOS-resize to ``size``."""
     w, h = img.size
@@ -749,20 +780,9 @@ def generate_ai_asset(
     if request.transparent:
         _require_transparency(decoded)
     generated_w, generated_h = decoded.size
-    baked = _cover_resample(decoded, target)
-    # The marker names the sidecar by basename only: it travels with the
-    # file, so it must not leak the author's directories.
-    marker = PngImagePlugin.PngInfo()
-    marker.add_itxt(AI_MARKER_KEY, marker_text(AIMarker(
-        sidecar=sidecar_path_for(out_path).name, model=client.model, timestamp=timestamp,
-    )))
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    baked.save(
-        out_path,
-        format="PNG",
-        icc_profile=_srgb_profile_bytes(),
-        dpi=(request.dpi, request.dpi),
-        pnginfo=marker,
+    save_marked_png(
+        _cover_resample(decoded, target), out_path,
+        model=client.model, timestamp=timestamp, dpi=(request.dpi, request.dpi),
     )
     native_ppi = min(generated_w / target[0], generated_h / target[1]) * request.dpi
 

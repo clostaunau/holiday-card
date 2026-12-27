@@ -394,12 +394,14 @@ vector. The rules:
   image with an alpha channel is flattened against `background_color`, or
   against paper white when there is none.
 - **Motifs on top.** A transparent AI motif (`ai-asset generate
-  --transparent`, an RGBA PNG) is an `image_elements` rect, not a
+  --transparent`, or an `ai-asset import` that has transparency) is an `image_elements` rect, not a
   background. On `moo-a6` its alpha is flattened only over a solid
   `background_color` or shape (or bare paper). Over a `background_image`,
   `create --export-for moo-a6` refuses it and names the element. On
   `letter`, SVG and PNG it composites over anything.
-- **AI art.** An `ai-asset generate` bake needs its `.license.yaml`
+- **AI art.** A picture from another AI tool needs `ai-asset import`
+  first; without it, nothing is disclosed. An `ai-asset generate` or
+  `ai-asset import` file needs its `.license.yaml`
   sidecar next to it, or the card is refused; with it, the card's metadata
   discloses the model. A background is not a photo slot, so `create -i`
   never replaces it.

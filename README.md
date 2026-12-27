@@ -353,6 +353,33 @@ holiday-card ai-asset models   # the curated image models this version supports 
 A baked image can go in a template's `image_elements`, or be a panel's
 `background_image`: cover-fit art under vector text, which stays vector.
 
+### Pictures from other AI tools
+
+Import a picture you made in another AI tool before you put it in a
+template:
+
+```bash
+holiday-card ai-asset import village.png \
+  --tool Higgsfield --model nano_banana_3 \
+  --prompt "gouache snowy village at dusk, no people, no text" \
+  --terms-url https://example.com/terms \
+  --occasion christmas -o art/village.png
+```
+
+It needs no API key and makes no network call. It writes a marked sRGB PNG
+at the size you gave it (never resized or cropped) and its
+`.license.yaml`, so cards that use it disclose
+`nano_banana_3 via Higgsfield` and it can never fill a photo slot. The
+category rails below apply to the prompt. The first import needs its own
+`--accept-ai-terms`.
+
+* holiday-card cannot tell that a picture is AI-made. If you skip the
+  import, the picture is treated as ordinary art and nothing is disclosed.
+* The tool, model, prompt and terms are your statement. They are recorded,
+  not verified.
+* The source must be a PNG, JPEG or WebP of at most 32 MB and 50 MP, with
+  one frame. An existing output file is never overwritten.
+
 ### OpenRouter (optional second provider)
 
 [OpenRouter](https://openrouter.ai) reaches a curated list of image
@@ -493,8 +520,6 @@ Guardrails that ship on by default (see
 This is the only list of open work. Where a line links to an issue, check
 the issue for its status.
 
-* `ai-asset import`, for images made in other AI tools
-  ([#209](https://github.com/clostaunau/holiday-card/issues/209))
 * Six Christmas templates still use the default sans font:
   `christmas-festive-stripes`, `christmas-holiday-masterpiece`,
   `christmas-holly-wreath`, `christmas-metallic-ornaments`,

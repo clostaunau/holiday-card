@@ -9,6 +9,7 @@ import math
 import os
 import sys
 import warnings
+from collections.abc import Sequence
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -31,6 +32,7 @@ from holiday_card.core.ai_providers import (
     make_image_client,
     model_listing_payload,
 )
+from holiday_card.core.ai_rails import RailViolation, evaluate_rails
 from holiday_card.core.card_request import (
     BuildReport,
     CardRequest,
@@ -933,6 +935,7 @@ ai_asset_app = typer.Typer(
     help=(
         "Authoring-time AI imagery (personal use only). Bakes one image "
         "to disk with a provenance sidecar; never runs at render time. "
+        "`import` records a picture you made in another AI tool. "
         "Choose the provider with --provider or HOLIDAY_CARD_AI_PROVIDER: "
         "openai (the default) needs the `ai` extra (see the README) and "
         "OPENAI_API_KEY; openrouter needs only OPENROUTER_API_KEY."
@@ -1239,15 +1242,7 @@ def ai_asset_generate(
         raise typer.Exit(ExitCode.USAGE)
 
     if i_know_what_im_doing:
-        from holiday_card.core.ai_rails import evaluate_rails
-
-        violations = evaluate_rails(occasion_enum, subject)
-        if violations:
-            typer.secho(
-                "WARNING: overriding hard category rails:", fg=typer.colors.YELLOW
-            )
-            for v in violations:
-                typer.secho(f"  [{v.category}] {v.reason}", fg=typer.colors.YELLOW)
+        _warn_overridden_rails(evaluate_rails(occasion_enum, subject))
 
     from holiday_card.core.ai_providers import AIDependencyError
 
@@ -1303,14 +1298,7 @@ def ai_asset_generate(
         typer.secho(f"Error: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(ExitCode.CONSENT_REQUIRED) from e
     except RailRefusedError as e:
-        typer.secho("Error: AI imagery refused by hard category rails:", fg=typer.colors.RED, err=True)
-        for v in e.violations:
-            typer.secho(f"  [{v.category}] {v.reason}", fg=typer.colors.RED, err=True)
-        typer.echo(
-            "\nThese categories default to refuse. If you are certain, "
-            "re-run with --i-know-what-im-doing.",
-            err=True,
-        )
+        _report_rail_refusal(e.violations)
         raise typer.Exit(ExitCode.RAIL_REFUSED) from e
     except CostCapExceededError as e:  # spec §6.5: a refused cap is a usage error
         typer.secho(
@@ -1384,6 +1372,173 @@ def ai_asset_generate(
         typer.echo(f"  Policy: {url}")
     typer.echo(
         "  Personal use only — AI imagery is not recommended for cards you sell."
+    )
+
+
+@ai_asset_app.command("import")
+def ai_asset_import(
+    source: Path = typer.Argument(
+        ..., metavar="SOURCE", help="The picture to import: PNG, JPEG or WebP."
+    ),
+    tool: str = typer.Option(
+        ..., "--tool", help="The AI tool that made it, e.g. 'Higgsfield'. Shown in disclosures."
+    ),
+    model: str = typer.Option(
+        ..., "--model", help="The model that made it, as the tool names it. Shown in disclosures."
+    ),
+    prompt: str = typer.Option(
+        ..., "--prompt", help="The prompt it was made with. Checked against the category rails."
+    ),
+    terms_url: list[str] = typer.Option(
+        ..., "--terms-url", help="https:// address of the tool's terms. Repeat for more than one."
+    ),
+    occasion: str = typer.Option(
+        ...,
+        "--occasion",
+        help=(
+            "Occasion the picture is for. Drives the hard category rails: sympathy / "
+            "condolence / miscarriage / pet_loss refuse AI by default."
+        ),
+    ),
+    output: Path = typer.Option(
+        ..., "--output", "-o", help="New .png file to write; never overwrites."
+    ),
+    style: str | None = typer.Option(
+        None, "--style", help="Enumerated style tag recorded in provenance, e.g. 'watercolor'."
+    ),
+    i_know_what_im_doing: bool = typer.Option(
+        False,
+        "--i-know-what-im-doing",
+        help="Override the hard category rails. Prints every reason first.",
+    ),
+    accept_ai_terms: bool = typer.Option(
+        False,
+        "--accept-ai-terms",
+        help="Non-interactively record the one-time acknowledgement for imports.",
+    ),
+) -> None:
+    """Record where a picture made in another AI tool came from.
+
+    Writes a marked copy and a provenance sidecar, so cards that use it disclose
+    it. No network, no API key. The picture is not resized or cropped.
+
+    Example:
+
+        holiday-card ai-asset import village.png \\
+          --tool Higgsfield --model nano_banana_3 \\
+          --prompt "gouache snowy village at dusk, no people, no text" \\
+          --terms-url https://example.com/terms --occasion christmas -o art/village.png
+    """
+    from holiday_card.core.ai_assets import (
+        ConsentRequiredError,
+        ImagePayloadError,
+        RailRefusedError,
+    )
+    from holiday_card.core.ai_import import (
+        ImportArgumentError,
+        check_import_arguments,
+        import_ai_asset,
+    )
+    from holiday_card.core.ai_provenance import (
+        IMPORT_CONSENT,
+        default_consent_path,
+        has_consented,
+        import_consent_notice,
+        record_consent,
+    )
+
+    try:
+        occasion_enum = OccasionType(occasion)
+    except ValueError as e:
+        typer.secho(f"Error: unknown occasion {occasion!r}.", fg=typer.colors.RED, err=True)
+        raise typer.Exit(ExitCode.USAGE) from e
+    # Argument errors come before consent, so they never record it as a side effect.
+    try:
+        check_import_arguments(
+            source=source, out_path=output, tool=tool, model=model, prompt=prompt,
+            terms_urls=terms_url,
+        )
+    except ImportArgumentError as e:
+        typer.secho(f"Error: {e}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(ExitCode.USAGE) from e
+
+    consent_path = default_consent_path()
+    if not has_consented(consent_path, IMPORT_CONSENT) and accept_ai_terms:
+        try:
+            record_consent(consent_path, IMPORT_CONSENT)
+        except OSError as e:
+            typer.secho(f"Error: cannot write {consent_path}: {e}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(ExitCode.ENVIRONMENT) from e
+        typer.echo(import_consent_notice(path=consent_path))
+    if i_know_what_im_doing and has_consented(consent_path, IMPORT_CONSENT):
+        _warn_overridden_rails(evaluate_rails(occasion_enum, prompt))
+
+    try:
+        result = import_ai_asset(
+            source=source,
+            out_path=output,
+            tool=tool,
+            model=model,
+            prompt=prompt,
+            terms_urls=terms_url,
+            occasion=occasion_enum,
+            consent_path=consent_path,
+            timestamp=datetime.now().isoformat(),
+            style=style,
+            override=i_know_what_im_doing,
+        )
+    except ConsentRequiredError as e:
+        typer.secho(
+            "Error: importing AI imagery requires a one-time consent acknowledgement. "
+            "Re-run with --accept-ai-terms after reading the notice below.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        typer.echo(import_consent_notice(path=consent_path), err=True)
+        raise typer.Exit(ExitCode.CONSENT_REQUIRED) from e
+    except RailRefusedError as e:
+        _report_rail_refusal(e.violations)
+        raise typer.Exit(ExitCode.RAIL_REFUSED) from e
+    except (ImportArgumentError, ImagePayloadError) as e:
+        where = f"{source}: " if isinstance(e, ImagePayloadError) else ""
+        typer.secho(f"Error: {where}{e}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(ExitCode.USAGE) from e
+    except PermissionError as e:
+        typer.secho(f"Error: cannot write {output}: {e}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(ExitCode.ENVIRONMENT) from e
+    except (typer.Exit, BrokenPipeError):
+        raise
+    except Exception as e:
+        _unexpected_error("Error importing AI asset", e)
+
+    typer.secho(f"AI asset written: {result.asset_path}", fg=typer.colors.GREEN)
+    typer.echo(f"  Provenance: {result.sidecar_path.name}")
+    typer.echo(f"  Size: {result.width_px}x{result.height_px}px (sRGB, not resized)")
+    typer.echo(f"  Cards that use it will disclose: {result.label}")
+    typer.echo("  The tool, model, prompt and terms are your statement; they were not verified.")
+    for url in terms_url:
+        typer.echo(f"  Terms: {url}")
+    typer.echo(
+        "  Personal use only — AI imagery is not recommended for cards you sell."
+    )
+
+
+def _warn_overridden_rails(violations: Sequence[RailViolation]) -> None:
+    if not violations:
+        return
+    typer.secho("WARNING: overriding hard category rails:", fg=typer.colors.YELLOW)
+    for v in violations:
+        typer.secho(f"  [{v.category}] {v.reason}", fg=typer.colors.YELLOW)
+
+
+def _report_rail_refusal(violations: Sequence[RailViolation]) -> None:
+    typer.secho("Error: AI imagery refused by hard category rails:", fg=typer.colors.RED, err=True)
+    for v in violations:
+        typer.secho(f"  [{v.category}] {v.reason}", fg=typer.colors.RED, err=True)
+    typer.echo(
+        "\nThese categories default to refuse. If you are certain, "
+        "re-run with --i-know-what-im-doing.",
+        err=True,
     )
 
 

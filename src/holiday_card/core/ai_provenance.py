@@ -3,8 +3,8 @@
 Two non-negotiables from the panel (consensus-ai-feature.md, agreements
 A2 and A5):
 
-1. **Bake-to-disk with a provenance sidecar.** Every generated asset
-   gets a sibling ``<asset>.license.yaml`` capturing the prompt, model,
+1. **Bake-to-disk with a provenance sidecar.** Every generated or
+   imported (#209) asset gets a sibling ``<asset>.license.yaml`` capturing the prompt, model,
    seed, timestamp, the provider-reported cost (or ``unknown``), the
    provider and request shape, the provider's policy URLs at generation
    time, and a placeholder for the user's own commercial-use determination. The
@@ -22,7 +22,8 @@ A2 and A5):
    acknowledgement that the user has read that provider's policies, the
    IP-responsibility caveat, and the POD-disclosure obligation. Stored as
    JSON under the user's config dir; default refusal until acknowledged.
-   A v1.3.0 consent file (one flat flag) still counts for OpenAI only.
+   Importing pictures from other tools has its own entry. A v1.3.0 consent
+   file (one flat flag) still counts for OpenAI only.
 """
 
 from __future__ import annotations
@@ -52,6 +53,8 @@ from holiday_card.core.images import ImageSourceError
 
 __all__ = [
     "consent_notice",
+    "import_consent_notice",
+    "IMPORT_CONSENT",
     "LicenseRecord",
     "sidecar_path_for",
     "write_sidecar",
@@ -114,6 +117,25 @@ def consent_notice(provider: AIProvider, *, path: Path, model: str | None = None
     )
 
 
+ImportConsent = Literal["imported"]
+IMPORT_CONSENT: Final[ImportConsent] = "imported"
+"""The consent-file key for ``ai-asset import`` (#209)."""
+
+_IMPORT_BULLETS = """\
+  * holiday-card did not make the pictures you import and does not check
+    them. The tool, model, prompt and terms you give are your statement;
+    they are recorded next to the picture as you typed them.
+  * You have read the terms of the tool that made each picture, and they
+    allow what you do with it.
+  * A card that uses an imported picture says so in its file metadata.
+"""
+
+
+def import_consent_notice(*, path: Path) -> str:
+    """The first-use notice for ``ai-asset import``, naming the consent file ``path``."""
+    return _HEADER + _IMPORT_BULLETS + _COMMON_BULLETS + _TRAILER.format(path=path)
+
+
 class LicenseRecord(BaseModel):
     """Provenance sidecar for one baked AI asset.
 
@@ -128,7 +150,12 @@ class LicenseRecord(BaseModel):
     prompt: str
     style: str | None = None
     reference: str | None = None
-    provider: AIProvider
+    # "imported": made in another tool and declared by the user (#209).
+    origin: Literal["generated", "imported"] = "generated"
+    provider: AIProvider | None = None  # required for "generated", None for "imported"
+    source_tool: str | None = None  # required for "imported", None for "generated"
+    source_name: str | None = None  # the imported file's basename, never a path
+    source_sha256: str | None = None  # of the imported file's bytes
     requested_model: str  # the id asked for (--model, or the provider default)
     model: str  # the id actually called
     model_version: str | None = None
@@ -192,6 +219,23 @@ class LicenseRecord(BaseModel):
             "provider_route": None,
             "media_type": None,
         }
+
+
+    @model_validator(mode="after")
+    def _origin_names_its_source(self) -> LicenseRecord:
+        if self.origin == "generated":
+            if self.provider is None:
+                raise ValueError("a generated asset needs a provider")
+            if self.source_tool or self.source_name or self.source_sha256:
+                raise ValueError("source_tool, source_name and source_sha256 are for imports")
+        else:
+            if self.provider is not None:
+                raise ValueError("an imported asset has a source_tool, not a provider")
+            if not self.source_tool:
+                raise ValueError("an imported asset needs a source_tool")
+            if self.source_name and ("/" in self.source_name or "\\" in self.source_name):
+                raise ValueError("source_name is a basename, never a path")
+        return self
 
 
 def sidecar_path_for(asset_path: Path) -> Path:
@@ -304,8 +348,9 @@ def require_sidecar(path: Path) -> LicenseRecord:
         record = read_sidecar(path)
     except FileNotFoundError as e:
         raise AIProvenanceError(
-            f"AI asset {path} has no provenance sidecar {sidecar.name}; re-bake it with "
-            "'holiday-card ai-asset generate' or restore the sidecar"
+            f"AI asset {path} has no provenance sidecar {sidecar.name}; restore it, or "
+            "make the asset again with 'holiday-card ai-asset generate' or, for a picture "
+            "from another tool, 'holiday-card ai-asset import'"
         ) from e
     except (yaml.YAMLError, ValidationError, OSError, UnicodeDecodeError) as e:
         raise AIProvenanceError(
@@ -339,8 +384,11 @@ def ai_disclosure_label(record: LicenseRecord) -> str:
     """The human-readable label a disclosure names for ``record``.
 
     The ONLY place the label is built: a routed model is ``<model> via
-    openrouter``; a direct provider's label is the model alone.
+    openrouter``; a direct provider's label is the model alone; an import's
+    is ``<model> via <source_tool>``.
     """
+    if record.provider is None:
+        return f"{record.model} via {record.source_tool}"
     match record.provider:
         case AIProvider.OPENAI:
             return record.model
@@ -392,12 +440,15 @@ def _acknowledged(entry: object) -> bool:
     return isinstance(entry, dict) and entry.get("acknowledged") is True
 
 
-def has_consented(path: Path, provider: AIProvider) -> bool:
-    """Return ``True`` if ``path`` records ``provider``'s acknowledgement (strictly ``true``)."""
-    return _acknowledged(_read_consent(path).get(provider.value))
+def has_consented(path: Path, provider: AIProvider | ImportConsent) -> bool:
+    """Return ``True`` if ``path`` records ``provider``'s acknowledgement (strictly ``true``).
+
+    :data:`IMPORT_CONSENT` is separate: no provider's acknowledgement covers it.
+    """
+    return _acknowledged(_read_consent(path).get(str(provider)))
 
 
-def record_consent(path: Path, provider: AIProvider) -> None:
+def record_consent(path: Path, provider: AIProvider | ImportConsent) -> None:
     """Record ``provider``'s acknowledgement in ``path`` (creating parents).
 
     Other providers' entries are kept, an existing acknowledgement of
@@ -406,11 +457,14 @@ def record_consent(path: Path, provider: AIProvider) -> None:
     """
     providers = _read_consent(path)
     # An existing acknowledgement keeps its date: that is when the user consented.
-    if not _acknowledged(providers.get(provider.value)):
-        providers[provider.value] = {
+    if not _acknowledged(providers.get(str(provider))):
+        providers[str(provider)] = {
             "acknowledged": True,
             "timestamp": datetime.now(UTC).isoformat(),
-            "policy_urls": list(PROVIDERS[provider].policy_urls),
+            # An import's terms are in its own sidecar.
+            "policy_urls": (
+                list(PROVIDERS[provider].policy_urls) if isinstance(provider, AIProvider) else []
+            ),
         }
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
