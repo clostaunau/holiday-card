@@ -610,7 +610,9 @@ class TestUntrustedPayload:
         sidecar = (tmp_path / "x.license.yaml").read_text()
         assert "cost_usd: null" in sidecar
         assert "cost_source: unknown" in sidecar
-        assert "0.04" not in sidecar
+        # Not in the timestamp's line: a bake at hh:mm:20.04 would match by chance.
+        rest = [line for line in sidecar.splitlines() if not line.startswith("timestamp:")]
+        assert "0.04" not in "\n".join(rest)
 
     @pytest.mark.parametrize("debug", [False, True], ids=["plain", "debug"])
     def test_refused_image_exits_7_and_writes_nothing(
