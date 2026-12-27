@@ -601,3 +601,19 @@ class TestImportConsent:
         assert "PERSONAL USE" in notice
         assert "does not check" in notice
         assert str(tmp_path / "consent.json") in notice
+
+
+# --- control characters (#218) --------------------------------------------------
+
+
+@pytest.mark.parametrize("bad", ["\x1b[31mred", "bell\x07", "two\nlines", "\x85"])
+def test_a_label_with_control_characters_is_refused(bad: str) -> None:
+    # Both fields end up in the terminal, XML and PDF metadata of a card.
+    with pytest.raises(ValidationError, match="model"):
+        _record(model=bad)
+    with pytest.raises(ValidationError, match="source_tool"):
+        _imported(source_tool=bad)
+
+
+def test_a_label_in_any_script_is_kept() -> None:
+    assert _record(model="模型 é & <x>").model == "模型 é & <x>"
