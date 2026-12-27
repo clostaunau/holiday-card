@@ -221,6 +221,14 @@ class LicenseRecord(BaseModel):
         }
 
 
+    @field_validator("model", "source_tool")
+    @classmethod
+    def _printable(cls, value: str | None) -> str | None:
+        # The disclosure label goes to the terminal, XML and PDF metadata (#218).
+        if value is not None and not value.isprintable():
+            raise ValueError("must be one line without control characters")
+        return value
+
     @model_validator(mode="after")
     def _origin_names_its_source(self) -> LicenseRecord:
         if self.origin == "generated":
