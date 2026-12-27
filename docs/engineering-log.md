@@ -6,6 +6,12 @@ regenerated on purpose, and which tests guard it. Moved out of
 limit). New entries go at the top of this file; `CLAUDE.md` gets at
 most a one-line pointer. User-facing notes belong in `RELEASE_NOTES.md`.
 
+- **2026-12-26 — no control characters in a sidecar's label (issue #218)**:
+  `LicenseRecord` requires `model` and `source_tool` to be printable
+  (`str.isprintable`, the rule `ai-asset import` applies to its flags).
+  Guarded by `tests/unit/test_ai_provenance.py` and
+  `tests/integration/test_ai_asset_embed.py`.
+
 - **2026-12-26 — `ai-asset import` (issue #209)**:
   - **Owner decisions.** Any tool is accepted (terms stay `UNREVIEWED`);
     consent is separate, under the key `imported`; undeclared pictures are

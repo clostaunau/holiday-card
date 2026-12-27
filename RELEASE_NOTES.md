@@ -13,6 +13,12 @@ A picture you do not import is still treated as ordinary art. (#209)
 Sidecars gain `origin`, `source_tool`, `source_name` and `source_sha256`.
 Existing sidecars load unchanged; an older holiday-card refuses the new ones.
 
+### Sidecars with control characters are refused
+
+A hand-edited `.license.yaml` whose `model` or `source_tool` held control
+characters produced a broken SVG and printed them to the terminal. Such a
+sidecar is now unreadable, so the card is refused (exit 2). (#218)
+
 ### Inside letters fit, or are refused
 
 A long `--inside-message`, `--inside-message-md` or letter (`--salutation`,
