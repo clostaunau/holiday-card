@@ -135,3 +135,21 @@ def test_per_panel_export_enforces_the_sidecar(ai_template: Path, target: str) -
     result = _invoke("create", str(ai_template), "--export-for", target, "-o", "out/")
     _assert_refused(result, "ai-border/front/image_elements[0]", "border.license.yaml")
     assert not Path("out").exists()
+
+
+@pytest.mark.parametrize("ext", ["svg", "pdf"])
+def test_a_sidecar_with_control_characters_is_refused(ai_template: Path, ext: str) -> None:
+    # A legacy asset has no marker to compare the edited model with (#218).
+    from PIL import Image
+
+    asset = ai_template.parent / "border.png"
+    Image.new("RGB", (300, 450), "green").save(asset)
+    sidecar = sidecar_path_for(asset)
+    data = yaml.safe_load(sidecar.read_text())
+    sidecar.write_text(yaml.safe_dump({**data, "model": "x\x1b[31m\x07"}))
+
+    result = _invoke("create", str(ai_template), "-o", f"card.{ext}")
+
+    _assert_refused(result, "border.license.yaml")
+    assert "\x07" not in result.output
+    assert not Path(f"card.{ext}").exists()
